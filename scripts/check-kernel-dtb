@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import libfdt
+
+
+def read_cells(values):
+    result = 0
+    for cell in values:
+        result = (result << 32) | cell
+    return result
+
+
+def reservations(tree):
+    parent = tree.path_offset("/reserved-memory")
+    address_cells, = tree.getprop(parent, "#address-cells").as_uint32_list()
+    size_cells, = tree.getprop(parent, "#size-cells").as_uint32_list()
+    width = address_cells + size_cells
+    if not address_cells or not size_cells:
+        raise ValueError("invalid reserved-memory cell counts")
+
+    quiet = (libfdt.NOTFOUND,)
+    node = tree.first_subnode(parent, quiet=quiet)
+    while node >= 0:
+        status = tree.getprop(node, "status", quiet=quiet)
+        reg = tree.getprop(node, "reg", quiet=quiet)
+        if not isinstance(reg, int) and (isinstance(status, int) or status.as_str() in {"ok", "okay"}):
+            name = tree.get_name(node)
+            values = reg.as_uint32_list()
+            if not values or len(values) % width:
+                raise ValueError(f"invalid reg on reserved-memory node {name}")
+            for i in range(0, len(values), width):
+                start = read_cells(values[i:i + address_cells])
+                size = read_cells(values[i + address_cells:i + width])
+                if size:
+                    yield start, start + size, name
+        node = tree.next_subnode(node, quiet=quiet)
+
+
+def check(dtb, schema, compatible, required_schemas):
+    schemas = json.loads(Path(schema).read_text(encoding="utf-8"))
+    if not isinstance(schemas, dict):
+        raise ValueError("invalid processed schema database")
+    missing = [schema_id for schema_id in required_schemas if schema_id not in schemas]
+    if missing:
+        raise ValueError(f"missing required schemas: {', '.join(missing)}")
+
+    result = subprocess.run(["dt-validate", "-m", "-s", schema, dtb],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if result.returncode or result.stdout.strip():
+        if result.stdout.strip():
+            print(result.stdout.rstrip(), file=sys.stderr)
+        raise ValueError(f"device-tree schema validation failed (validator exit {result.returncode})")
+
+    tree = libfdt.Fdt(Path(dtb).read_bytes())
+    model = tree.getprop(0, "compatible").as_stringlist()
+    if model != compatible:
+        raise ValueError(f"expected compatible {compatible}, found {model}")
+
+    fixed = sorted(reservations(tree))
+    for first, second in zip(fixed, fixed[1:]):
+        if first[1] > second[0]:
+            raise ValueError(f"overlapping reserved memory: {first[2]} and {second[2]}")
+    print(f"Validated {' '.join(model)} with {len(fixed)} fixed memory reservations")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("dtb")
+    parser.add_argument("schema")
+    parser.add_argument("compatible", nargs="+")
+    parser.add_argument("--require-schema", nargs="+", required=True)
+    args = parser.parse_args()
+    try:
+        check(args.dtb, args.schema, args.compatible, args.require_schema)
+    except (OSError, ValueError, libfdt.FdtException) as error:
+        sys.exit(f"{args.dtb}: {error}")

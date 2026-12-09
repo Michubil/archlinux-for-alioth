@@ -1,0 +1,220 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+die() {
+    printf '%s\n' "$*" >&2
+    exit 1
+}
+
+run() {
+    printf '+'
+    printf ' %q' "$@"
+    printf '\n'
+    "$@"
+}
+
+cleanup() {
+    rm -f -- "$source_inputs"
+    if [[ ${preparing_source:-} == 1 ]]; then
+        git -C "$kernel_source" restore --source=HEAD --staged --worktree -- .
+        git -C "$kernel_source" ls-files --error-unmatch -- "$dts_path" >/dev/null 2>&1 ||
+            rm -f -- "$kernel_source/$dts_path"
+        rm -f -- "$stamp" "$staged_diff"
+    fi
+    if [[ -n ${module_stage:-} ]]; then
+        rm -rf -- "$module_stage"
+    fi
+}
+
+check_kernel_source() {
+    local untracked
+    [[ -f $kernel_source/.git ]] || die "Expected a managed worktree at $kernel_source"
+    [[ $(git -C "$kernel_source" rev-parse HEAD) == "$kernel_commit" ]] ||
+        die "The managed worktree must be at $KERNEL_TAG: $kernel_source"
+    untracked=$(git -C "$kernel_source" ls-files --others --exclude-standard) ||
+        die "Could not check untracked files in $kernel_source"
+    git -C "$kernel_source" diff --quiet && [[ -z $untracked ]] ||
+        die "Finish or move local worktree edits before building: $kernel_source"
+    if [[ -f $stamp ]]; then
+        git -C "$kernel_source" diff --cached --binary --no-ext-diff | cmp -s "$staged_diff" - ||
+            die "Unexpected staged changes or missing build state in $kernel_source"
+    else
+        git -C "$kernel_source" diff --cached --quiet ||
+            die "Unexpected staged changes in $kernel_source"
+    fi
+}
+
+check_kernel_objects() {
+    local source
+    local -a sources objects
+
+    git diff --cached --name-only -z --diff-filter=ACMR -- '*.c' > "$state_stage/c-sources"
+    mapfile -d '' -t sources < "$state_stage/c-sources"
+    ((${#sources[@]})) || return 0
+
+    command -v sparse >/dev/null || die 'Required kernel checker missing: sparse'
+    objects=("${sources[@]/%.c/.o}")
+    # Prepare the generated headers and vDSO before enabling Sparse.
+    run "$@" V=0 W=1 C=0 prepare
+    rm -f -- "${objects[@]/#/"$kbuild"/}"
+    run "$@" V=0 W=1 C=1 CHECK=sparse CF=-Wsparse-error "${objects[@]}" 2>&1 |
+        tee "$state_stage/sparse.log"
+    # Kbuild can warn and turn off Sparse when its capability probe fails.
+    for source in "${sources[@]}"; do
+        grep -Fxq "  CHECK   $source" "$state_stage/sparse.log" || die "Sparse did not check $source"
+    done
+}
+
+if [[ $# -lt 2 || $# -gt 3 || ! $1 =~ ^[a-z0-9][a-z0-9-]*$ || ( $# == 3 && $3 != --check ) ]]; then
+    die "Usage: ${0##*/} DEVICE {bringup|production} [--check]"
+fi
+device=$1
+profile=$2
+quality_check=${3:-}
+case "$profile" in
+    bringup|production) ;;
+    *) die "Unknown kernel profile: $profile" ;;
+esac
+jobs=${JOBS:-16}
+[[ $jobs =~ ^[1-9][0-9]*$ ]] || die 'JOBS must be a positive integer'
+
+project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+bash "$project/scripts/check-shell"
+device_dir=$project/devices/$device
+[[ -f $device_dir/device.conf ]] || die "Unknown device: $device"
+source "$device_dir/device.conf"
+# shellcheck source=scripts/lib/kernel-build-state
+source "$project/scripts/lib/kernel-build-state"
+[[ ${KERNEL_TAG:-} =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die 'Invalid Linux Stable tag'
+[[ ${KERNEL_DTB:-} =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+\.dtb$ ]] || die 'Invalid arm64 DTB target'
+[[ -n ${KERNEL_DTB_COMPATIBLE[0]:-} ]] || die 'Missing board DTB compatible'
+[[ -n ${KERNEL_DTB_REQUIRED_SCHEMAS[0]:-} ]] || die 'Missing required board DTB schemas'
+
+for tool in git flock make clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy \
+    llvm-objdump llvm-readelf llvm-strip bc bison flex pkg-config depmod \
+    python3 dt-mk-schema dt-validate; do
+    command -v "$tool" >/dev/null || die "Required build tool missing: $tool"
+done
+
+upstream=$project/sources/linux
+tag_ref=refs/tags/$KERNEL_TAG
+kernel_commit=$(git -C "$upstream" rev-parse --verify "$tag_ref^{commit}") ||
+    die "Fetch $KERNEL_TAG from official Linux Stable into $upstream"
+
+release_dir=$project/out/$device/$KERNEL_TAG
+output=$release_dir/$profile
+kernel_source=$release_dir/linux
+kbuild=$output/kbuild
+stamp=$release_dir/.source-inputs
+staged_diff=$release_dir/.source-diff
+mkdir -p "$kbuild"
+exec 9>"$release_dir/.build.lock"
+flock 9
+
+build() {
+    local started=$SECONDS
+    local dts_name=${KERNEL_DTB##*/}
+    local dts_file=$device_dir/dts/${dts_name%.dtb}.dts
+    dts_path=arch/arm64/boot/dts/${KERNEL_DTB%.dtb}.dts
+    local patch
+    local kernel_release
+    local -a patches fragments kbuild_make
+
+    shopt -s nullglob
+    patches=("$device_dir"/patches/*.patch)
+    [[ -f $dts_file ]] || die "Missing board source: $dts_file"
+
+    source_inputs=$(mktemp "$release_dir/.source-inputs.XXXXXX")
+    trap cleanup EXIT
+    for patch in "${patches[@]}" "$dts_file"; do
+        printf '\n%s\n' "${patch#"$project/"}"
+        cat "$patch"
+    done > "$source_inputs"
+
+    if [[ ! -e $kernel_source ]]; then
+        run git -C "$upstream" worktree add --detach "$kernel_source" "$tag_ref"
+    fi
+    check_kernel_source
+
+    if ! cmp -s "$source_inputs" "$stamp"; then
+        preparing_source=1
+        if [[ -f $stamp ]]; then
+            run git -C "$kernel_source" restore --source=HEAD --staged --worktree -- .
+        fi
+        if ((${#patches[@]})); then
+            run git -C "$kernel_source" apply --index -- "${patches[@]}"
+        fi
+        run install -Dm0644 "$dts_file" "$kernel_source/$dts_path"
+        run git -C "$kernel_source" add -- "$dts_path"
+        git -C "$kernel_source" diff --cached --binary --no-ext-diff --output="$staged_diff"
+        mv -f -- "$source_inputs" "$stamp"
+        preparing_source=0
+    fi
+
+    export ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION="-$device-$profile"
+    export KCONFIG_CONFIG="$kbuild/.config"
+    printf 'Device %s, profile %s, Linux Stable %s, jobs %s\n' "$device" "$profile" "$KERNEL_TAG" "$jobs"
+    run clang --version
+    run ld.lld --version
+    kernel_config_fragments
+    cd "$kernel_source"
+    if [[ $quality_check == --check ]] && ((${#patches[@]})); then
+        command -v perl >/dev/null || die 'Required kernel checker missing: perl'
+        python3 -c 'import git, ply' || die 'Checkpatch SPDX checks require GitPython and PLY'
+        run env CHECKPATCH_CONFIG_DIR="$project/config/kernel" \
+            scripts/checkpatch.pl --strict --show-types "${patches[@]}"
+    fi
+    run env KCONFIG_WARN_UNKNOWN_SYMBOLS=1 KCONFIG_WERROR=1 \
+        scripts/kconfig/merge_config.sh -n -s -O "$kbuild" "${fragments[@]}"
+    if [[ $profile == bringup && -f $device_dir/boot.conf ]]; then
+        (
+            source "$device_dir/boot.conf"
+            check_bringup_builtins "$KCONFIG_CONFIG"
+        )
+    fi
+
+    kbuild_make=(make -C "$kernel_source" "O=$kbuild" "ARCH=$ARCH" "LLVM=$LLVM" "-j$jobs")
+    if [[ $quality_check == --check ]]; then
+        check_kernel_objects "${kbuild_make[@]}"
+    fi
+    run "${kbuild_make[@]}" "$KERNEL_DTB"
+    run dt-mk-schema -j -o "$state_stage/processed-schema.json" "$kernel_source/Documentation/devicetree/bindings"
+    run python3 "$project/scripts/check-kernel-dtb" "$kbuild/arch/arm64/boot/dts/$KERNEL_DTB" \
+        "$state_stage/processed-schema.json" "${KERNEL_DTB_COMPATIBLE[@]}" \
+        --require-schema "${KERNEL_DTB_REQUIRED_SCHEMAS[@]}"
+    mv -T -- "$state_stage/processed-schema.json" "$output/processed-schema.json"
+    run "${kbuild_make[@]}" Image modules
+    kernel_release=$(< "$kbuild/include/config/kernel.release")
+    module_stage=$(mktemp -d "$output/.modules.XXXXXX")
+    run "${kbuild_make[@]}" "INSTALL_MOD_PATH=$module_stage" modules_install
+    [[ -f $module_stage/lib/modules/$kernel_release/modules.dep &&
+        -s $module_stage/lib/modules/$kernel_release/modules.dep.bin ]] ||
+        die "Missing module dependencies for $kernel_release"
+    # The build link points to the host-only Kbuild tree.
+    rm -- "$module_stage/lib/modules/$kernel_release/build"
+    chmod 0755 "$module_stage"
+    if [[ -e $output/modules ]]; then
+        mv -T --exchange --no-copy -- "$module_stage" "$output/modules"
+    else
+        mv -T -- "$module_stage" "$output/modules"
+    fi
+
+    printf 'Kernel release %s\n' "$kernel_release"
+    printf 'Kbuild output %s\n' "$kbuild"
+    printf 'Board DTB %s\n' "$kbuild/arch/arm64/boot/dts/$KERNEL_DTB"
+    printf 'Installed modules %s\n' "$output/modules/lib/modules/$kernel_release"
+    printf 'Elapsed %d s\n' "$((SECONDS - started))"
+}
+
+state=$output/kernel-build.state
+# An interrupted rebuild can leave a partially updated Kbuild tree.
+rm -f -- "$state"
+state_stage=$(mktemp -d "$output/.kernel-build.XXXXXX")
+trap 'rm -rf -- "$state_stage"' EXIT
+kernel_inputs_state > "$state_stage/inputs"
+build 2>&1 | tee "$output/build.log"
+kernel_build_state > "$state_stage/state" || die 'Could not record the completed kernel build'
+kernel_inputs_state | cmp -s -- "$state_stage/inputs" - || die 'Kernel inputs changed during the build'
+[[ -f $stamp ]] || die "Missing source input stamp for $kernel_source"
+check_kernel_source
+mv -T -- "$state_stage/state" "$state"

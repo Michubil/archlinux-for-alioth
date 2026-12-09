@@ -1,0 +1,6 @@
+#!/bin/sh
+
+while [ ! -e /run/usb-gadget-ready ] || [ ! -c /dev/ttyGS0 ]; do
+    sleep 1
+done
+exec getty -L -n -l /bin/sh 115200 ttyGS0 vt100

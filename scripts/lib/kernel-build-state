@@ -1,0 +1,53 @@
+kernel_config_fragments() {
+    local common=$project/config/kernel
+    fragments=("$common/base.config" "$common/server.config" "$common/media.config"
+        "$common/security.config" "$device_dir/config/hardware.config")
+    if [[ $profile == bringup ]]; then
+        fragments+=("$device_dir/config/bringup.config")
+    fi
+}
+
+check_bringup_builtins() {
+    local config=$1
+    local symbol
+    for symbol in ARM64 BLK_DEV_INITRD RD_GZIP DEVTMPFS PROC_FS SYSFS TMPFS UNIX98_PTYS INET \
+        USB_GADGET USB_CONFIGFS USB_CONFIGFS_NCM USB_CONFIGFS_ACM U_SERIAL_CONSOLE CONFIGFS_FS \
+        FW_LOADER "${BOOT_REQUIRED_BUILTINS[@]}"; do
+        grep -qx "CONFIG_$symbol=y" "$config" || die "Required built-in CONFIG_$symbol=y is missing"
+    done
+}
+
+kernel_file_state() {
+    LC_ALL=C TZ=UTC0 stat --printf='%n\0%f\0%i\0%s\0%y\0%z\0' -- "$@"
+}
+
+kernel_inputs_state() (
+    local commit dts_name=${KERNEL_DTB##*/}
+    local -a fragments
+
+    shopt -s nullglob
+    kernel_config_fragments
+    commit=$(git -C "$project/sources/linux" rev-parse --verify "refs/tags/$KERNEL_TAG^{commit}") || exit
+    printf 'device=%s\0profile=%s\0tag=%s\0commit=%s\0' "$device" "$profile" "$KERNEL_TAG" "$commit" || exit
+    kernel_file_state "$project/scripts/build-kernel" "$project/scripts/check-kernel-dtb" \
+        "$project/scripts/lib/kernel-build-state" "$device_dir/device.conf" "${fragments[@]}" \
+        "$device_dir"/patches/*.patch "$device_dir/dts/${dts_name%.dtb}.dts"
+)
+
+kernel_build_state() (
+    cd -- "$output" || exit
+    local file
+    local -a files=(kbuild/arch/arm64/boot/Image "kbuild/arch/arm64/boot/dts/$KERNEL_DTB"
+        kbuild/vmlinux kbuild/System.map kbuild/.config kbuild/include/config/kernel.release
+        kbuild/usr/gen_init_cpio ../linux/usr/gen_initramfs.sh build.log)
+
+    for file in "${files[@]}"; do
+        [[ -f $file && -s $file && ! -L $file ]] || exit 1
+    done
+    [[ -d modules && ! -L modules ]] || exit 1
+
+    kernel_inputs_state || exit
+    kernel_file_state "${files[@]}" || exit
+    find modules ! -type d -print0 | LC_ALL=C sort -z |
+        LC_ALL=C TZ=UTC0 xargs -0r stat --printf='%n\0%f\0%i\0%s\0%y\0%z\0' --
+)

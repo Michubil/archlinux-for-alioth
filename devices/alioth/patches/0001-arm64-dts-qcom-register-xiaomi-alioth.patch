@@ -1,0 +1,28 @@
+Subject: [PATCH] arm64: dts: qcom: Register the Xiaomi Redmi K40
+
+Alioth uses the SM8250 fallback compatible. Extend the Qualcomm ARM schema
+to cover the board and make its DTB available through the per-board Kbuild
+target for RAM-initramfs bring-up.
+
+diff --git a/Documentation/devicetree/bindings/arm/qcom.yaml b/Documentation/devicetree/bindings/arm/qcom.yaml
+--- a/Documentation/devicetree/bindings/arm/qcom.yaml
++++ b/Documentation/devicetree/bindings/arm/qcom.yaml
+@@ -1107,6 +1107,7 @@ properties:
+               - samsung,x1q
+               - sony,pdx203-generic
+               - sony,pdx206-generic
++              - xiaomi,alioth
+               - xiaomi,elish
+               - xiaomi,pipa
+           - const: qcom,sm8250
+diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefile
+--- a/arch/arm64/boot/dts/qcom/Makefile
++++ b/arch/arm64/boot/dts/qcom/Makefile
+@@ -368,6 +368,7 @@
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8250-samsung-x1q.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8250-sony-xperia-edo-pdx203.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8250-sony-xperia-edo-pdx206.dtb
++dtb-$(CONFIG_ARCH_QCOM)	+= sm8250-xiaomi-alioth.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8250-xiaomi-elish-boe.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8250-xiaomi-elish-csot.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8250-xiaomi-pipa.dtb

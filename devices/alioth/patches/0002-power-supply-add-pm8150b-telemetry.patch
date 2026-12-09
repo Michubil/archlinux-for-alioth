@@ -1,0 +1,484 @@
+Subject: [PATCH] power: supply: Report PM8150B charger and fuel gauge telemetry
+
+Expose SMB5 USB input and charge settings together with Gen4 battery
+measurements through the power supply class. Read the live configuration
+without programming charge limits or replacing the fuel gauge profile.
+
+diff --git a/Documentation/devicetree/bindings/mfd/qcom,spmi-pmic.yaml b/Documentation/devicetree/bindings/mfd/qcom,spmi-pmic.yaml
+--- a/Documentation/devicetree/bindings/mfd/qcom,spmi-pmic.yaml
++++ b/Documentation/devicetree/bindings/mfd/qcom,spmi-pmic.yaml
+@@ -151,15 +151,17 @@
+ 
+   "^battery@[0-9a-f]+$":
+     type: object
+     oneOf:
+       - $ref: /schemas/power/supply/qcom,pm8916-bms-vm.yaml#
++      - $ref: /schemas/power/supply/qcom,pm8150b-power.yaml#
+ 
+   "^charger@[0-9a-f]+$":
+     type: object
+     oneOf:
+       - $ref: /schemas/power/supply/qcom,pm8916-lbc.yaml#
+       - $ref: /schemas/power/supply/qcom,pm8941-charger.yaml#
+       - $ref: /schemas/power/supply/qcom,pm8941-coincell.yaml#
+       - $ref: /schemas/power/supply/qcom,pmi8998-charger.yaml#
++      - $ref: /schemas/power/supply/qcom,pm8150b-power.yaml#
+ 
+   "gpio@[0-9a-f]+$":
+diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
+--- a/drivers/power/supply/Kconfig
++++ b/drivers/power/supply/Kconfig
+@@ -1180,7 +1180,16 @@
+ 	  Say Y here to enable the Qualcomm PMIC Charger driver. This
+ 	  adds support for the SMB2 switch mode battery charger found
+ 	  in PMI8998 and related PMICs.
+ 
++config QCOM_PM8150B_POWER
++	tristate "Qualcomm PM8150B charger and fuel gauge telemetry"
++	depends on MFD_SPMI_PMIC
++	help
++	  Report USB input, charge settings and battery measurements from the
++	  PM8150B SMB5 charger and Gen4 fuel gauge. The driver reads the
++	  configuration left by the boot firmware. It does not program charge
++	  current, voltage, or the fuel-gauge profile.
++
+ config FUEL_GAUGE_MM8013
+ 	tristate "Mitsumi MM8013 fuel gauge driver"
+ 	depends on I2C
+diff --git a/drivers/power/supply/Makefile b/drivers/power/supply/Makefile
+--- a/drivers/power/supply/Makefile
++++ b/drivers/power/supply/Makefile
+@@ -131,6 +131,9 @@
+ obj-$(CONFIG_CHARGER_SURFACE)	+= surface_charger.o
+ obj-$(CONFIG_BATTERY_CHARGER_SURFACE_RT) += surface-rt-ec.o
+ obj-$(CONFIG_BATTERY_UG3105)	+= ug3105_battery.o
+ obj-$(CONFIG_CHARGER_QCOM_SMB2)	+= qcom_smbx.o
++obj-$(CONFIG_QCOM_PM8150B_POWER)	+= qcom-pm8150b-power.o
++CFLAGS_qcom-pm8150b-power.o += -Werror=missing-prototypes -Werror=gnu-designator
++CFLAGS_qcom-pm8150b-power.o += -Werror=unknown-warning-option
+ obj-$(CONFIG_FUEL_GAUGE_MM8013)	+= mm8013.o
+ obj-$(CONFIG_MACSMC_POWER)	+= macsmc-power.o
+diff --git a/Documentation/devicetree/bindings/power/supply/qcom,pm8150b-power.yaml b/Documentation/devicetree/bindings/power/supply/qcom,pm8150b-power.yaml
+new file mode 100644
+--- /dev/null
++++ b/Documentation/devicetree/bindings/power/supply/qcom,pm8150b-power.yaml
+@@ -0,0 +1,83 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/power/supply/qcom,pm8150b-power.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Qualcomm PM8150B SMB5 charger and Gen4 fuel gauge
++
++maintainers:
++  - Linux Power Management <linux-pm@vger.kernel.org>
++
++description: |
++  The PM8150B integrates an SMB5 charger and a separate fuel gauge. The
++  charger register layout starts at the charger peripheral and includes
++  the adjacent DCDC and USB input banks. The fuel gauge uses separate
++  SoC, battery information and RRADC peripheral banks.
++
++properties:
++  compatible:
++    enum:
++      - qcom,pm8150b-charger
++      - qcom,pm8150b-fg
++
++  reg:
++    minItems: 1
++    maxItems: 3
++
++  reg-names:
++    items:
++      - const: soc
++      - const: battery-info
++      - const: rradc
++
++  interrupts:
++    minItems: 2
++    maxItems: 3
++
++  interrupt-names:
++    minItems: 2
++    maxItems: 3
++
++  power-supplies:
++    maxItems: 1
++
++required:
++  - compatible
++  - reg
++  - interrupts
++  - interrupt-names
++
++allOf:
++  - $ref: power-supply.yaml#
++  - if:
++      properties:
++        compatible:
++          const: qcom,pm8150b-charger
++    then:
++      properties:
++        reg:
++          maxItems: 1
++        reg-names: false
++        interrupts:
++          maxItems: 2
++        interrupt-names:
++          items:
++            - const: usbin-plugin
++            - const: chg-state-change
++        power-supplies: false
++    else:
++      properties:
++        reg:
++          minItems: 3
++        interrupts:
++          minItems: 3
++        interrupt-names:
++          items:
++            - const: soc-ready
++            - const: msoc-delta
++            - const: batt-missing
++      required:
++        - reg-names
++
++additionalProperties: false
+diff --git a/drivers/power/supply/qcom-pm8150b-power.c b/drivers/power/supply/qcom-pm8150b-power.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/power/supply/qcom-pm8150b-power.c
+@@ -0,0 +1,331 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Register definitions and conversions follow the MiCode Alioth PMIC sources. */
++
++#include <linux/bits.h>
++#include <linux/interrupt.h>
++#include <linux/math.h>
++#include <linux/math64.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/power_supply.h>
++#include <linux/property.h>
++#include <linux/regmap.h>
++#include <linux/slab.h>
++#include <linux/unaligned.h>
++
++#define SMB5_CHARGE_STATUS		0x06
++#define SMB5_CHARGE_STATE_MASK		GENMASK(2, 0)
++#define SMB5_FCC_CFG			0x61
++#define SMB5_FLOAT_VOLTAGE_CFG		0x70
++#define SMB5_POWER_PATH_STATUS		0x10b
++#define SMB5_USB_ACTIVE			BIT(4)
++#define SMB5_INPUT_VALID		BIT(0)
++#define SMB5_USB_INT_STATUS		0x310
++#define SMB5_USB_PRESENT		BIT(4)
++#define SMB5_USB_ICL_CFG		0x370
++
++#define FG_SOC_STATUS			0x10
++#define FG_SOC_READY			BIT(1)
++#define FG_MONOTONIC_SOC		0x09
++#define FG_VOLTAGE			0xa0
++#define FG_CURRENT			0xa2
++#define FG_SAMPLE_SHADOW_OFFSET		6
++#define FG_RRADC_STATUS			0x10
++#define FG_BATTERY_MISSING		BIT(0)
++#define FG_SAMPLE_RETRIES		5
++
++enum smb5_charge_state {
++	SMB5_INHIBIT,
++	SMB5_TRICKLE,
++	SMB5_PRECHARGE,
++	SMB5_FULL_ON,
++	SMB5_TAPER,
++	SMB5_TERMINATE,
++	SMB5_PAUSE,
++	SMB5_DISABLED,
++};
++
++struct pm8150b_power {
++	struct regmap *regmap;
++	u32 base[3];
++};
++
++static const enum power_supply_property smb5_properties[] = {
++	POWER_SUPPLY_PROP_PRESENT,
++	POWER_SUPPLY_PROP_ONLINE,
++	POWER_SUPPLY_PROP_STATUS,
++	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
++	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
++	POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE,
++};
++
++static int smb5_get_status(struct pm8150b_power *power, bool online, int *value)
++{
++	unsigned int raw;
++	int ret;
++
++	if (!online) {
++		*value = POWER_SUPPLY_STATUS_DISCHARGING;
++		return 0;
++	}
++
++	ret = regmap_read(power->regmap, power->base[0] + SMB5_CHARGE_STATUS, &raw);
++	if (ret)
++		return ret;
++
++	switch (raw & SMB5_CHARGE_STATE_MASK) {
++	case SMB5_TRICKLE:
++	case SMB5_PRECHARGE:
++	case SMB5_FULL_ON:
++	case SMB5_TAPER:
++		*value = POWER_SUPPLY_STATUS_CHARGING;
++		break;
++	case SMB5_TERMINATE:
++		*value = POWER_SUPPLY_STATUS_FULL;
++		break;
++	case SMB5_INHIBIT:
++	case SMB5_PAUSE:
++	case SMB5_DISABLED:
++		*value = POWER_SUPPLY_STATUS_NOT_CHARGING;
++		break;
++	}
++
++	return 0;
++}
++
++static int smb5_get_property(struct power_supply *psy,
++			     enum power_supply_property property,
++			     union power_supply_propval *value)
++{
++	struct pm8150b_power *power = power_supply_get_drvdata(psy);
++	unsigned int raw, base = power->base[0];
++	bool online;
++	int ret;
++
++	switch (property) {
++	case POWER_SUPPLY_PROP_PRESENT:
++		ret = regmap_read(power->regmap, base + SMB5_USB_INT_STATUS, &raw);
++		if (!ret)
++			value->intval = !!(raw & SMB5_USB_PRESENT);
++		return ret;
++	case POWER_SUPPLY_PROP_ONLINE:
++	case POWER_SUPPLY_PROP_STATUS:
++		ret = regmap_read(power->regmap, base + SMB5_POWER_PATH_STATUS, &raw);
++		if (ret)
++			return ret;
++
++		online = (raw & SMB5_USB_ACTIVE) && (raw & SMB5_INPUT_VALID);
++		if (property == POWER_SUPPLY_PROP_STATUS)
++			return smb5_get_status(power, online, &value->intval);
++		value->intval = online;
++		return 0;
++	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
++		ret = regmap_read(power->regmap, base + SMB5_USB_ICL_CFG, &raw);
++		if (!ret)
++			value->intval = raw * 50000;
++		return ret;
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
++		ret = regmap_read(power->regmap, base + SMB5_FCC_CFG, &raw);
++		if (!ret)
++			value->intval = raw * 50000;
++		return ret;
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
++		ret = regmap_read(power->regmap, base + SMB5_FLOAT_VOLTAGE_CFG, &raw);
++		if (!ret)
++			value->intval = 3600000 + raw * 10000;
++		return ret;
++	default:
++		return -EINVAL;
++	}
++}
++
++static int fg_read_sample(struct regmap *regmap, unsigned int reg_num, int *value)
++{
++	u8 sample[2], shadow[2];
++	int ret, attempt;
++
++	for (attempt = 0; attempt < FG_SAMPLE_RETRIES; attempt++) {
++		ret = regmap_bulk_read(regmap, reg_num, sample, sizeof(sample));
++		if (ret)
++			return ret;
++		ret = regmap_bulk_read(regmap, reg_num + FG_SAMPLE_SHADOW_OFFSET,
++				       shadow, sizeof(shadow));
++		if (ret)
++			return ret;
++
++		if (get_unaligned_le16(sample) == get_unaligned_le16(shadow)) {
++			*value = get_unaligned_le16(sample);
++			return 0;
++		}
++	}
++
++	return -EAGAIN;
++}
++
++static int fg_read_soc(struct pm8150b_power *power, int *value)
++{
++	unsigned int raw;
++	u8 samples[2];
++	int attempt, ret;
++
++	ret = regmap_read(power->regmap, power->base[0] + FG_SOC_STATUS, &raw);
++	if (ret)
++		return ret;
++	if (!(raw & FG_SOC_READY))
++		return -ENODATA;
++
++	for (attempt = 0; attempt < FG_SAMPLE_RETRIES; attempt++) {
++		ret = regmap_bulk_read(power->regmap,
++				       power->base[0] + FG_MONOTONIC_SOC,
++				       samples, sizeof(samples));
++		if (ret)
++			return ret;
++
++		if (samples[0] == samples[1]) {
++			*value = DIV_ROUND_CLOSEST(samples[0] * 100, 255);
++			return 0;
++		}
++	}
++
++	return -EAGAIN;
++}
++
++static const enum power_supply_property fg_properties[] = {
++	POWER_SUPPLY_PROP_PRESENT,
++	POWER_SUPPLY_PROP_STATUS,
++	POWER_SUPPLY_PROP_CAPACITY,
++	POWER_SUPPLY_PROP_VOLTAGE_NOW,
++	POWER_SUPPLY_PROP_CURRENT_NOW,
++};
++
++static int fg_get_property(struct power_supply *psy,
++			   enum power_supply_property property,
++			   union power_supply_propval *value)
++{
++	struct pm8150b_power *power = power_supply_get_drvdata(psy);
++	unsigned int raw;
++	int ret, sample;
++
++	ret = regmap_read(power->regmap, power->base[2] + FG_RRADC_STATUS, &raw);
++	if (ret)
++		return ret;
++
++	if (property == POWER_SUPPLY_PROP_PRESENT) {
++		value->intval = !(raw & FG_BATTERY_MISSING);
++		return 0;
++	}
++	if (raw & FG_BATTERY_MISSING)
++		return -ENODATA;
++
++	switch (property) {
++	case POWER_SUPPLY_PROP_STATUS:
++		return power_supply_get_property_from_supplier(psy, property, value);
++	case POWER_SUPPLY_PROP_CAPACITY:
++		return fg_read_soc(power, &value->intval);
++	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
++		ret = fg_read_sample(power->regmap, power->base[1] + FG_VOLTAGE, &sample);
++		if (!ret)
++			value->intval = div_u64((u64)sample * 122070, 1000);
++		return ret;
++	case POWER_SUPPLY_PROP_CURRENT_NOW:
++		ret = fg_read_sample(power->regmap, power->base[1] + FG_CURRENT, &sample);
++		if (!ret)
++			/* Power Supply reports charging current as positive. */
++			value->intval = -div_s64((s64)(s16)sample * 488281, 1000);
++		return ret;
++	default:
++		return -EINVAL;
++	}
++}
++
++static const struct power_supply_desc smb5_desc = {
++	.name = "pm8150b-usb",
++	.type = POWER_SUPPLY_TYPE_USB,
++	.properties = smb5_properties,
++	.num_properties = ARRAY_SIZE(smb5_properties),
++	.get_property = smb5_get_property,
++};
++
++static const struct power_supply_desc fg_desc = {
++	.name = "pm8150b-battery",
++	.type = POWER_SUPPLY_TYPE_BATTERY,
++	.properties = fg_properties,
++	.num_properties = ARRAY_SIZE(fg_properties),
++	.get_property = fg_get_property,
++	.external_power_changed = power_supply_changed,
++};
++
++static const char * const smb5_irqs[] = { "usbin-plugin", "chg-state-change" };
++static const char * const fg_irqs[] = { "soc-ready", "msoc-delta", "batt-missing" };
++
++static irqreturn_t pm8150b_power_irq(int irq, void *data)
++{
++	power_supply_changed(data);
++
++	return IRQ_HANDLED;
++}
++
++static int pm8150b_power_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	const struct power_supply_desc *desc = device_get_match_data(dev);
++	const bool gauge = desc == &fg_desc;
++	const char * const *irq_names = gauge ? fg_irqs : smb5_irqs;
++	size_t num_irqs = gauge ? ARRAY_SIZE(fg_irqs) : ARRAY_SIZE(smb5_irqs);
++	struct power_supply_config config = { .fwnode = dev_fwnode(dev) };
++	struct pm8150b_power *power;
++	struct power_supply *psy;
++	int irq, ret;
++	size_t i;
++
++	power = devm_kzalloc(dev, sizeof(*power), GFP_KERNEL);
++	if (!power)
++		return -ENOMEM;
++
++	power->regmap = dev_get_regmap(dev->parent, NULL);
++	if (!power->regmap)
++		return dev_err_probe(dev, -ENODEV, "missing PMIC regmap\n");
++
++	ret = device_property_read_u32_array(dev, "reg", power->base, gauge ? 3 : 1);
++	if (ret)
++		return dev_err_probe(dev, ret, "missing peripheral addresses\n");
++
++	config.drv_data = power;
++	psy = devm_power_supply_register(dev, desc, &config);
++	if (IS_ERR(psy))
++		return dev_err_probe(dev, PTR_ERR(psy), "cannot register power supply\n");
++
++	for (i = 0; i < num_irqs; i++) {
++		irq = platform_get_irq_byname(pdev, irq_names[i]);
++		if (irq < 0)
++			return irq;
++
++		ret = devm_request_threaded_irq(dev, irq, NULL, pm8150b_power_irq,
++						IRQF_ONESHOT, irq_names[i], psy);
++		if (ret)
++			return dev_err_probe(dev, ret, "cannot request %s interrupt\n",
++					     irq_names[i]);
++	}
++
++	return 0;
++}
++
++static const struct of_device_id pm8150b_power_of_match[] = {
++	{ .compatible = "qcom,pm8150b-charger", .data = &smb5_desc },
++	{ .compatible = "qcom,pm8150b-fg", .data = &fg_desc },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, pm8150b_power_of_match);
++
++static struct platform_driver pm8150b_power_driver = {
++	.probe = pm8150b_power_probe,
++	.driver = {
++		.name = "qcom-pm8150b-power",
++		.of_match_table = pm8150b_power_of_match,
++	},
++};
++module_platform_driver(pm8150b_power_driver);
++
++MODULE_DESCRIPTION("Qualcomm PM8150B charger and fuel gauge telemetry");
++MODULE_LICENSE("GPL");

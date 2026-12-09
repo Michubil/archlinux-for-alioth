@@ -1,0 +1,4 @@
+::sysinit:/sbin/ram-setup
+::respawn:/sbin/usb-debug
+::respawn:/sbin/usb-console
+::shutdown:/bin/sync

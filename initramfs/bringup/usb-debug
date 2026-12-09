@@ -1,0 +1,89 @@
+#!/bin/sh
+set -eu
+exec 2>/dev/kmsg
+
+. /etc/usb-debug.conf
+
+log() {
+    printf '<%s>bringup-usb: %s\n' "$1" "$2" > /dev/kmsg
+}
+
+clear_gadget() {
+    if [ -d "$gadget" ]; then
+        if [ -n "$(cat "$gadget/UDC")" ]; then
+            printf '\n' > "$gadget/UDC"
+        fi
+        rm -f "$gadget/configs/c.1/ncm.usb0" "$gadget/configs/c.1/acm.usb0"
+        for path in configs/c.1/strings/0x409 configs/c.1 functions/ncm.usb0 \
+            functions/acm.usb0 strings/0x409; do
+            if [ -d "$gadget/$path" ]; then
+                rmdir "$gadget/$path"
+            fi
+        done
+        rmdir "$gadget"
+    fi
+}
+
+failed() {
+    status=$?
+    set +e
+    log 3 "$step failed (status $status)"
+    if [ ! -e /run/usb-gadget-ready ]; then
+        clear_gadget
+    fi
+    sleep 3
+}
+
+gadget=/sys/kernel/config/usb_gadget/bringup
+ncm=$gadget/functions/ncm.usb0
+acm=$gadget/functions/acm.usb0
+step='waiting for ConfigFS and the UDC'
+trap failed EXIT
+
+if [ ! -e /run/usb-gadget-ready ]; then
+    log 6 "waiting for $USB_UDC"
+    retries=0
+    while [ ! -d /sys/kernel/config/usb_gadget ] || [ ! -e "/sys/class/udc/$USB_UDC" ]; do
+        sleep 1
+        retries=$((retries + 1))
+        if [ "$retries" -eq 20 ]; then
+            log 4 "still waiting for ConfigFS or $USB_UDC"
+            retries=0
+        fi
+    done
+
+    step='creating the composite gadget'
+    clear_gadget
+    mkdir "$gadget"
+    # Linux Foundation multifunction gadget IDs, as used by g_multi.
+    printf '0x1d6b\n' > "$gadget/idVendor"
+    printf '0x0104\n' > "$gadget/idProduct"
+    printf '0xef\n' > "$gadget/bDeviceClass"
+    printf '0x02\n' > "$gadget/bDeviceSubClass"
+    printf '0x01\n' > "$gadget/bDeviceProtocol"
+    mkdir "$gadget/strings/0x409" "$gadget/configs/c.1"
+    printf 'Linux\n' > "$gadget/strings/0x409/manufacturer"
+    printf '%s\n' "$USB_PRODUCT" > "$gadget/strings/0x409/product"
+    mkdir "$ncm" "$acm"
+    printf '02:4b:34:30:00:01\n' > "$ncm/host_addr"
+    printf '02:4b:34:30:00:02\n' > "$ncm/dev_addr"
+    printf 'debug%%d\n' > "$ncm/ifname"
+    printf '1\n' > "$acm/console"
+    ln -s "$ncm" "$gadget/configs/c.1/ncm.usb0"
+    ln -s "$acm" "$gadget/configs/c.1/acm.usb0"
+
+    step="binding $USB_UDC"
+    printf '%s\n' "$USB_UDC" > "$gadget/UDC"
+    : > /run/usb-gadget-ready
+    log 6 "gadget bound to $USB_UDC"
+fi
+
+step='configuring the NCM link'
+iface=$(cat "$ncm/ifname")
+ip link set dev "$iface" up
+ip addr replace 192.168.77.2/30 dev "$iface"
+log 6 "$iface uses 192.168.77.2/30"
+
+step='serving USB SSH'
+log 6 'starting key-only SSH on 192.168.77.2:22'
+dropbear -F -E -R -s -j -k -p 192.168.77.2:22

@@ -1,0 +1,529 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Regulator and USB layout based on sm8250-xiaomi-elish-common.dtsi.
+ * Copyright (c) 2022-2024 Jianhua Lu <lujianhua000@gmail.com>
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/arm/qcom,ids.h>
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/iio/qcom,spmi-vadc.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/regulator/qcom,rpmh-regulator.h>
+
+#include "sm8250.dtsi"
+#include "pm8150.dtsi"
+#include "pm8150b.dtsi"
+#include "pm8150l.dtsi"
+
+/delete-node/ &xbl_aop_mem;
+/delete-node/ &adsp_mem;
+/delete-node/ &spss_mem;
+/delete-node/ &cdsp_secure_heap;
+
+/ {
+	model = "Xiaomi Redmi K40";
+	compatible = "xiaomi,alioth", "qcom,sm8250";
+	chassis-type = "handset";
+
+	/* Match the stock Kona v2.1 and Alioth overlay selectors. */
+	qcom,msm-id = <QCOM_ID_SM8250 0x20001>;
+	qcom,board-id = <44 0>;
+
+	gpio-keys {
+		compatible = "gpio-keys";
+		pinctrl-names = "default";
+		pinctrl-0 = <&vol_up_n>;
+
+		key-volume-up {
+			label = "Volume Up";
+			linux,code = <KEY_VOLUMEUP>;
+			gpios = <&pm8150_gpios 6 GPIO_ACTIVE_LOW>;
+			debounce-interval = <15>;
+			wakeup-source;
+		};
+	};
+
+	qca6390-pmu {
+		compatible = "qcom,qca6390-pmu";
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&wlan_en_state>, <&bt_en_state>;
+		wlan-enable-gpios = <&tlmm 20 GPIO_ACTIVE_HIGH>;
+		bt-enable-gpios = <&tlmm 21 GPIO_ACTIVE_HIGH>;
+
+		vddaon-supply = <&vreg_s6a>;
+		vddpmu-supply = <&vreg_s6a>;
+		vddrfa0p95-supply = <&vreg_s6a>;
+		vddrfa1p3-supply = <&vreg_s8c>;
+		vddrfa1p9-supply = <&vreg_s5a>;
+		vddpcie1p3-supply = <&vreg_s8c>;
+		vddpcie1p9-supply = <&vreg_s5a>;
+		vddio-supply = <&vreg_s4a>;
+
+		regulators {
+			wcn_rfacmn: ldo0 {
+				regulator-name = "wcn_rfacmn";
+			};
+
+			wcn_aon: ldo1 {
+				regulator-name = "wcn_aon";
+			};
+
+			wcn_wlcx: ldo2 {
+				regulator-name = "wcn_wlcx";
+			};
+
+			wcn_wlmx: ldo3 {
+				regulator-name = "wcn_wlmx";
+			};
+
+			wcn_rfa_0p8: ldo5 {
+				regulator-name = "wcn_rfa_0p8";
+			};
+
+			wcn_rfa_1p2: ldo6 {
+				regulator-name = "wcn_rfa_1p2";
+			};
+
+			wcn_rfa_1p7: ldo7 {
+				regulator-name = "wcn_rfa_1p7";
+			};
+
+			wcn_pcie_0p9: ldo8 {
+				regulator-name = "wcn_pcie_0p9";
+			};
+
+			wcn_pcie_1p8: ldo9 {
+				regulator-name = "wcn_pcie_1p8";
+			};
+		};
+	};
+
+	reserved-memory {
+		xbl_aop_mem: memory@80600000 {
+			reg = <0x0 0x80600000 0x0 0x00260000>;
+			no-map;
+		};
+
+		/* XBL/UEFI log. */
+		memory@80880000 {
+			reg = <0x0 0x80880000 0x0 0x00014000>;
+			no-map;
+		};
+
+		adsp_mem: memory@8bb00000 {
+			reg = <0x0 0x8bb00000 0x0 0x02500000>;
+			no-map;
+		};
+
+		spss_mem: memory@8e000000 {
+			reg = <0x0 0x8e000000 0x0 0x00100000>;
+			no-map;
+		};
+
+		cdsp_secure_heap: memory@8e100000 {
+			reg = <0x0 0x8e100000 0x0 0x04600000>;
+			no-map;
+		};
+
+		/* Bootloader splash and the adjacent dynamic frame-rate data. */
+		memory@9c000000 {
+			reg = <0x0 0x9c000000 0x0 0x02300000>;
+			no-map;
+		};
+
+		memory@9e300000 {
+			reg = <0x0 0x9e300000 0x0 0x00100000>;
+			no-map;
+		};
+
+		/* This range is present in the live stock FDT of an Alioth unit. */
+		ramoops@b0000000 {
+			compatible = "ramoops";
+			reg = <0x0 0xb0000000 0x0 0x00100000>;
+			record-size = <0x00040000>;
+			console-size = <0x00080000>;
+			no-map;
+		};
+
+		/* Display dump buffer in the stock firmware. */
+		memory@b0400000 {
+			reg = <0x0 0xb0400000 0x0 0x01000000>;
+			no-map;
+		};
+	};
+
+	/* The battery supplies VPH_PWR directly. */
+	vph_pwr: regulator-vph-pwr {
+		compatible = "regulator-fixed";
+		regulator-name = "vph_pwr";
+		regulator-always-on;
+	};
+};
+
+&adsp {
+	firmware-name = "qcom/sm8250/xiaomi/alioth/adsp.mdt";
+	status = "okay";
+};
+
+&apps_rsc {
+	regulators-0 {
+		compatible = "qcom,pm8150-rpmh-regulators";
+		qcom,pmic-id = "a";
+
+		vdd-s4-supply = <&vph_pwr>;
+		vdd-s5-supply = <&vph_pwr>;
+		vdd-s6-supply = <&vph_pwr>;
+		vdd-l2-l10-supply = <&vreg_bob>;
+		vdd-l3-l4-l5-l18-supply = <&vreg_s6a>;
+		vdd-l6-l9-supply = <&vreg_s8c>;
+		vdd-l7-l12-l14-l15-supply = <&vreg_s5a>;
+		vdd-l13-l16-l17-supply = <&vreg_bob>;
+
+		vreg_s4a: smps4 {
+			regulator-name = "vreg_s4a";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vreg_s5a: smps5 {
+			regulator-name = "vreg_s5a";
+			regulator-min-microvolt = <1900000>;
+			regulator-max-microvolt = <1904000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vreg_s6a: smps6 {
+			regulator-name = "vreg_s6a";
+			regulator-min-microvolt = <950000>;
+			regulator-max-microvolt = <952000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vreg_l2a: ldo2 {
+			regulator-name = "vreg_l2a";
+			regulator-min-microvolt = <3072000>;
+			regulator-max-microvolt = <3072000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vreg_l5a: ldo5 {
+			regulator-name = "vreg_l5a";
+			regulator-min-microvolt = <880000>;
+			regulator-max-microvolt = <880000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vreg_l6a: ldo6 {
+			regulator-name = "vreg_l6a";
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vreg_l9a: ldo9 {
+			regulator-name = "vreg_l9a";
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vreg_l12a: ldo12 {
+			regulator-name = "vreg_l12a";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vreg_l17a: ldo17 {
+			regulator-name = "vreg_l17a";
+			regulator-min-microvolt = <2496000>;
+			regulator-max-microvolt = <3008000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+	};
+
+	regulators-1 {
+		compatible = "qcom,pm8150l-rpmh-regulators";
+		qcom,pmic-id = "c";
+
+		vdd-bob-supply = <&vph_pwr>;
+		vdd-s8-supply = <&vph_pwr>;
+
+		vreg_bob: bob {
+			regulator-name = "vreg_bob";
+			regulator-min-microvolt = <3008000>;
+			regulator-max-microvolt = <3960000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
+		};
+
+		vreg_s8c: smps8 {
+			regulator-name = "vreg_s8c";
+			regulator-min-microvolt = <1350000>;
+			regulator-max-microvolt = <1352000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+	};
+};
+
+&cdsp {
+	firmware-name = "qcom/sm8250/xiaomi/alioth/cdsp.mdt";
+	status = "okay";
+};
+
+&gmu {
+	status = "okay";
+};
+
+&gpu {
+	status = "okay";
+};
+
+&gpu_zap_shader {
+	firmware-name = "qcom/sm8250/xiaomi/alioth/a650_zap.mbn";
+};
+
+&pcie0 {
+	status = "okay";
+};
+
+&pcie0_phy {
+	vdda-phy-supply = <&vreg_l5a>;
+	vdda-pll-supply = <&vreg_l9a>;
+	status = "okay";
+};
+
+&pcieport0 {
+	wifi@0 {
+		compatible = "pci17cb,1101";
+		reg = <0x10000 0x0 0x0 0x0 0x0>;
+		qcom,calibration-variant = "Xiaomi_Redmi_K40";
+
+		vddrfacmn-supply = <&wcn_rfacmn>;
+		vddaon-supply = <&wcn_aon>;
+		vddwlcx-supply = <&wcn_wlcx>;
+		vddwlmx-supply = <&wcn_wlmx>;
+		vddrfa0p8-supply = <&wcn_rfa_0p8>;
+		vddrfa1p2-supply = <&wcn_rfa_1p2>;
+		vddrfa1p7-supply = <&wcn_rfa_1p7>;
+		vddpcie0p9-supply = <&wcn_pcie_0p9>;
+		vddpcie1p8-supply = <&wcn_pcie_1p8>;
+	};
+};
+
+&pm8150_adc {
+	channel@4c {
+		reg = <ADC5_XO_THERM_100K_PU>;
+		label = "xo_therm";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+	};
+
+	channel@4d {
+		reg = <ADC5_AMUX_THM1_100K_PU>;
+		label = "cpu_board_therm";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+	};
+
+	channel@4e {
+		reg = <ADC5_AMUX_THM2_100K_PU>;
+		label = "quiet_board_therm";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+	};
+};
+
+&pm8150_gpios {
+	vol_up_n: vol-up-n-state {
+		pins = "gpio6";
+		function = "normal";
+		power-source = <1>;
+		input-enable;
+		bias-pull-up;
+	};
+};
+
+&pm8150b_adc {
+	channel@4f {
+		reg = <ADC5_AMUX_THM3_100K_PU>;
+		label = "usb_connector_therm";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+	};
+};
+
+&pm8150b_typec {
+	vdd-pdphy-supply = <&vreg_l2a>;
+	status = "okay";
+
+	connector {
+		compatible = "usb-c-connector";
+		power-role = "sink";
+		data-role = "device";
+		pd-disable;
+		typec-power-opmode = "default";
+		vbus-supply = <&pm8150b_vbus>;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+
+				alioth_usb_hs: endpoint {
+					remote-endpoint = <&usb_1_dwc3_hs_out>;
+				};
+			};
+		};
+	};
+};
+
+&pm8150b_vbus {
+	regulator-min-microamp = <500000>;
+	regulator-max-microamp = <3000000>;
+	status = "okay";
+};
+
+&pm8150l_adc {
+	pinctrl-names = "default";
+	pinctrl-0 = <&wifi_therm_state>;
+
+	channel@4f {
+		reg = <ADC5_AMUX_THM3_100K_PU>;
+		label = "charger_board_therm";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+	};
+
+	/* Stock Alioth uses ADC channel 0x52 alongside the GPIO5 pin state. */
+	channel@52 {
+		reg = <ADC5_GPIO1_100K_PU>;
+		label = "wifi_board_therm";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+	};
+};
+
+&pm8150l_gpios {
+	wifi_therm_state: wifi-therm-state {
+		pins = "gpio5";
+		function = "normal";
+		bias-high-impedance;
+	};
+};
+
+&pon {
+	mode-bootloader = <0x2>;
+	mode-recovery = <0x1>;
+};
+
+&pon_pwrkey {
+	status = "okay";
+};
+
+&pon_resin {
+	linux,code = <KEY_VOLUMEDOWN>;
+	status = "okay";
+};
+
+&slpi_mem {
+	reg = <0x0 0x88c00000 0x0 0x02f00000>;
+};
+
+&spmi_bus {
+	pmic@2 {
+		pm8150b_charger: charger@1000 {
+			compatible = "qcom,pm8150b-charger";
+			reg = <0x1000>;
+			interrupts = <0x2 0x13 0x4 IRQ_TYPE_EDGE_BOTH>,
+				     <0x2 0x10 0x1 IRQ_TYPE_EDGE_RISING>;
+			interrupt-names = "usbin-plugin", "chg-state-change";
+		};
+
+		battery@4000 {
+			compatible = "qcom,pm8150b-fg";
+			reg = <0x4000>, <0x4100>, <0x4200>;
+			reg-names = "soc", "battery-info", "rradc";
+			interrupts = <0x2 0x40 0x1 IRQ_TYPE_EDGE_BOTH>,
+				     <0x2 0x40 0x3 IRQ_TYPE_EDGE_RISING>,
+				     <0x2 0x42 0x0 IRQ_TYPE_EDGE_BOTH>;
+			interrupt-names = "soc-ready", "msoc-delta", "batt-missing";
+			power-supplies = <&pm8150b_charger>;
+		};
+	};
+};
+
+&tlmm {
+	bt_en_state: bt-en-state {
+		pins = "gpio21";
+		function = "gpio";
+		drive-strength = <16>;
+		bias-pull-down;
+	};
+
+	wlan_en_state: wlan-en-state {
+		pins = "gpio20";
+		function = "gpio";
+		drive-strength = <16>;
+		bias-pull-down;
+	};
+};
+
+&ufs_mem_hc {
+	vcc-supply = <&vreg_l17a>;
+	vcc-max-microamp = <800000>;
+	vccq-supply = <&vreg_l6a>;
+	vccq-max-microamp = <800000>;
+	vccq2-supply = <&vreg_s4a>;
+	vccq2-max-microamp = <800000>;
+	status = "okay";
+};
+
+&ufs_mem_phy {
+	vdda-phy-supply = <&vreg_l5a>;
+	vdda-pll-supply = <&vreg_l9a>;
+	status = "okay";
+};
+
+&usb_1 {
+	qcom,select-utmi-as-pipe-clk;
+	status = "okay";
+};
+
+&usb_1_dwc3 {
+	dr_mode = "otg";
+	maximum-speed = "high-speed";
+	phys = <&usb_1_hsphy>;
+	phy-names = "usb2-phy";
+	usb-role-switch;
+	role-switch-default-mode = "peripheral";
+
+	ports {
+		/delete-node/ port@1;
+	};
+};
+
+&usb_1_dwc3_hs_out {
+	remote-endpoint = <&alioth_usb_hs>;
+};
+
+&usb_1_hsphy {
+	vdda-pll-supply = <&vreg_l5a>;
+	vdda18-supply = <&vreg_l12a>;
+	vdda33-supply = <&vreg_l2a>;
+	status = "okay";
+};
+
+&usb_1_qmpphy_usb_ss_in {
+	/delete-property/ remote-endpoint;
+};
+
+&venus {
+	firmware-name = "qcom/sm8250/xiaomi/alioth/venus.mdt";
+	status = "okay";
+};

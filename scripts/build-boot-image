@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export LC_ALL=C
+
+die() {
+    printf '%s\n' "$*" >&2
+    exit 1
+}
+
+run() {
+    printf '+'
+    printf ' %q' "$@"
+    printf '\n'
+    "$@"
+}
+
+check_kernel_build() {
+    [[ -s $state ]] || die "No completed kernel build for $device $profile. Run scripts/build-kernel $device $profile."
+    kernel_build_state | cmp -s -- "$state" - ||
+        die "Kernel inputs or artifacts changed after the completed build. Run scripts/build-kernel $device $profile."
+}
+
+[[ $# == 2 && $1 =~ ^[a-z0-9][a-z0-9-]*$ ]] ||
+    die "Usage: ${0##*/} DEVICE SSH_PUBLIC_KEY"
+device=$1
+public_key=$2
+project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+bash "$project/scripts/check-shell"
+device_dir=$project/devices/$device
+[[ -f $device_dir/device.conf && -f $device_dir/boot.conf ]] || die "No boot configuration for $device"
+source "$device_dir/device.conf"
+source "$device_dir/boot.conf"
+# shellcheck source=scripts/lib/kernel-build-state
+source "$project/scripts/lib/kernel-build-state"
+
+for tool in mkbootimg unpack_bootimg gzip cpio flock readelf ssh-keygen fdtget; do
+    command -v "$tool" >/dev/null || die "Required build tool missing: $tool"
+done
+[[ -f $public_key ]] || die 'Supply one OpenSSH Ed25519 public key file'
+awk 'NR != 1 || NF < 2 || $1 != "ssh-ed25519" || $2 !~ /^[A-Za-z0-9+/=]+$/ {exit 1}
+    END {if (NR != 1) exit 1}' "$public_key" || die 'Supply one OpenSSH Ed25519 public key file'
+ssh-keygen -e -m RFC4716 -f "$public_key" >/dev/null || die 'Invalid Ed25519 public key'
+
+release_dir=$project/out/$device/$KERNEL_TAG
+profile=bringup
+output=$release_dir/$profile
+kbuild=$output/kbuild
+source_tree=$release_dir/linux
+image=$kbuild/arch/arm64/boot/Image
+dtb=$kbuild/arch/arm64/boot/dts/$KERNEL_DTB
+userspace_cache=$project/out/toolchain/alpine-v3.25
+tools=$userspace_cache/aarch64/files
+runtime=$project/initramfs/bringup
+stock=$project/sources/reference/firmware/stock
+regdb=${REGDB_DIR:-/usr/lib/firmware}
+
+[[ -d $output ]] || die "Run scripts/build-kernel $device bringup first"
+exec 9>"$release_dir/.build.lock"
+flock 9
+state=$output/kernel-build.state
+check_kernel_build
+check_bringup_builtins "$kbuild/.config"
+kernel_release=$(< "$kbuild/include/config/kernel.release")
+[[ -s $output/modules/lib/modules/$kernel_release/modules.dep.bin ]] ||
+    die "Missing the staged module set for $kernel_release"
+[[ -f $userspace_cache/.prepare.lock ]] || die 'Run scripts/prepare-bringup-userspace first'
+exec 8<"$userspace_cache/.prepare.lock"
+flock -s 8
+[[ -s $tools/packages.txt ]] || die 'Run scripts/prepare-bringup-userspace first'
+[[ $BOOT_HEADER_VERSION == 0 && $BOOT_KERNEL_LAYOUT == gzip-appended-dtb ]] ||
+    die "Unsupported boot layout for $device"
+
+stage=$(mktemp -d "$output/.boot-image.XXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+
+build() {
+    local start=$SECONDS
+    local root=$stage/rootfs
+    local firmware=$root/lib/firmware
+    local header_diagnostics=$stage/busybox-readelf.err
+    local binary name target library program_headers kernel_gzip_size image_size
+
+    printf 'Device %s, Linux %s, stock reference %s\n' "$device" "$kernel_release" "$BOOT_REFERENCE"
+    for binary in "$tools/bin/busybox.static" "$tools/usr/sbin/dropbear"; do
+        readelf -h "$binary" | grep -E 'Machine:[[:space:]]+AArch64$'
+    done
+    if ! program_headers=$(readelf -lW "$tools/bin/busybox.static" 2>"$header_diagnostics") ||
+        [[ -s $header_diagnostics ]]; then
+        cat "$header_diagnostics" >&2
+        die 'Could not read BusyBox ELF program headers'
+    fi
+    rm -- "$header_diagnostics"
+    grep -q '^[[:space:]]*LOAD[[:space:]]' <<< "$program_headers" ||
+        die 'BusyBox has no loadable ELF segments'
+    if grep -q '^[[:space:]]*INTERP[[:space:]]' <<< "$program_headers"; then
+        die 'The BusyBox executable must be statically linked'
+    fi
+    install -d "$root"/{bin,sbin,lib,usr/lib,dev,proc,sys,run,tmp,etc/dropbear}
+    install -d -m 0700 "$root/root" "$root/root/.ssh"
+    install -m 0755 "$tools/bin/busybox.static" "$root/bin/busybox"
+    install -m 0755 "$tools/usr/sbin/dropbear" "$root/sbin/dropbear"
+    install -m 0755 "$runtime/"{bringup-init,ram-setup,usb-debug,usb-console} "$root/sbin/"
+    install -m 0644 "$runtime/inittab" "$root/etc/inittab"
+    ln -s sbin/bringup-init "$root/init"
+    for name in sh mount umount mkdir rmdir ln rm cat uname sleep dmesg ls ip sync \
+        getty ps blkid blockdev modprobe lsmod reboot poweroff readlink grep sed stty; do
+        ln -s busybox "$root/bin/$name"
+    done
+
+    for library in lib/ld-musl-aarch64.so.1 \
+        usr/lib/libutmps.so.0.1 usr/lib/libskarnet.so.2.16 usr/lib/libz.so.1; do
+        install -m 0755 "$tools/$library" "$root/$library"
+    done
+    ln -s ld-musl-aarch64.so.1 "$root/lib/libc.musl-aarch64.so.1"
+    printf 'root:x:0:0:root:/root:/bin/sh\n' > "$root/etc/passwd"
+    printf 'root:x:0:\n' > "$root/etc/group"
+    printf '/bin/sh\n' > "$root/etc/shells"
+    (umask 077; printf 'root:!:0:0:99999:7:::\n' > "$root/etc/shadow")
+    awk '{print $1, $2}' "$public_key" > "$root/root/.ssh/authorized_keys"
+    chmod 0600 "$root/root/.ssh/authorized_keys"
+    printf 'USB_UDC=%q\nUSB_PRODUCT=%q\n' "$USB_UDC" "$USB_PRODUCT" > "$root/etc/usb-debug.conf"
+
+    while read -r name target; do
+        install -Dm0644 "$stock/$BOOT_WLAN_SOURCE/$name" "$firmware/$BOOT_WLAN_TARGET/$target"
+    done < "$device_dir/$BOOT_WLAN_MANIFEST"
+    install -m0644 "$regdb/regulatory.db" "$regdb/regulatory.db.p7s" "$firmware/"
+
+    (
+        cd "$kbuild"
+        run "$source_tree/usr/gen_initramfs.sh" -o "$stage/initramfs.cpio" \
+            -d '@0' -u squash -g squash "$root" "$runtime/devices.list"
+    )
+    gzip -n -9 "$stage/initramfs.cpio"
+    install -m0644 "$dtb" "$stage/$device.dtb"
+    gzip -n -9 -c "$image" > "$stage/Image.gz-dtb"
+    kernel_gzip_size=$(stat -c %s "$stage/Image.gz-dtb")
+    cat "$stage/$device.dtb" >> "$stage/Image.gz-dtb"
+    printf '%s\n' "$BOOT_CMDLINE" > "$stage/cmdline.txt"
+    run mkbootimg --header_version "$BOOT_HEADER_VERSION" --pagesize "$BOOT_PAGE_SIZE" \
+        --base "$BOOT_BASE" --kernel_offset "$BOOT_KERNEL_OFFSET" \
+        --ramdisk_offset "$BOOT_RAMDISK_OFFSET" \
+        --tags_offset "$BOOT_TAGS_OFFSET" --cmdline "$BOOT_CMDLINE" \
+        --kernel "$stage/Image.gz-dtb" --ramdisk "$stage/initramfs.cpio.gz" -o "$stage/boot.img"
+
+    image_size=$(stat -c %s "$stage/boot.img")
+    ((image_size > 0 && image_size <= BOOT_MAX_BYTES && image_size % BOOT_PAGE_SIZE == 0)) ||
+        die "Boot image size or alignment is invalid: $image_size bytes"
+    run unpack_bootimg --boot_img "$stage/boot.img" --out "$stage/unpacked"
+    cmp "$stage/Image.gz-dtb" "$stage/unpacked/kernel"
+    cmp "$stage/initramfs.cpio.gz" "$stage/unpacked/ramdisk"
+    rm -r -- "$stage/unpacked"
+
+    gzip -dc "$stage/initramfs.cpio.gz" | cpio --quiet -it > "$stage/initramfs-files.txt"
+    cp "$tools/packages.txt" "$stage/userspace-packages.txt"
+    printf 'DTB compatible: %s\n' "$(fdtget "$stage/$device.dtb" / compatible)"
+    printf 'Appended DTB starts at byte %s of the kernel payload\n' "$kernel_gzip_size"
+    printf 'Early kernel modules: none\n'
+    printf 'Firmware staged for built-in WLAN:\n'
+    find "$firmware" -type f -printf '%P\n' | sort
+    printf 'Output directory: %s\n' "$output/boot-image"
+    (cd "$stage" && stat -c '%n %s bytes' Image.gz-dtb initramfs.cpio.gz boot.img "$device.dtb")
+    printf 'Elapsed %d s\n' "$((SECONDS - start))"
+}
+
+build 2>&1 | tee "$stage/build.log"
+check_kernel_build
+chmod 0755 "$stage"
+if [[ -e $output/boot-image ]]; then
+    mv -T --exchange --no-copy -- "$stage" "$output/boot-image"
+else
+    mv -T -- "$stage" "$output/boot-image"
+fi
+printf 'Candidate boot image at %s\n' "$output/boot-image/boot.img"
