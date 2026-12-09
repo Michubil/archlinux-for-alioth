@@ -62,7 +62,7 @@ diff --git a/Documentation/devicetree/bindings/power/supply/qcom,pm8150b-power.y
 new file mode 100644
 --- /dev/null
 +++ b/Documentation/devicetree/bindings/power/supply/qcom,pm8150b-power.yaml
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,84 @@
 +# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
 +%YAML 1.2
 +---
@@ -144,6 +144,7 @@ new file mode 100644
 +            - const: batt-missing
 +      required:
 +        - reg-names
++        - power-supplies
 +
 +additionalProperties: false
 diff --git a/drivers/power/supply/qcom-pm8150b-power.c b/drivers/power/supply/qcom-pm8150b-power.c
