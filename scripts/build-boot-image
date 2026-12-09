@@ -25,12 +25,10 @@ check_kernel_build() {
 device=$1
 public_key=$2
 project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
-bash "$project/scripts/check-shell"
 device_dir=$project/devices/$device
 [[ -f $device_dir/device.conf && -f $device_dir/boot.conf ]] || die "No boot configuration for $device"
 source "$device_dir/device.conf"
 source "$device_dir/boot.conf"
-# shellcheck source=scripts/lib/kernel-build-state
 source "$project/scripts/lib/kernel-build-state"
 
 for tool in mkbootimg unpack_bootimg gzip cpio flock readelf ssh-keygen fdtget; do

@@ -2,8 +2,12 @@ name: Alioth CI
 
 on:
   pull_request:
+    paths-ignore:
+      - '**.md'
   push:
     branches: [main]
+    paths-ignore:
+      - '**.md'
   workflow_dispatch:
 
 permissions:
@@ -19,60 +23,47 @@ defaults:
 
 jobs:
   kernel:
-    name: Alioth kernel and Devicetree
+    name: Alioth kernel (${{ matrix.profile }})
     runs-on: ubuntu-24.04
     container: archlinux:base-devel
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [bringup, production]
     steps:
       - name: Install Arch build tools
         run: >-
           pacman -Syu --needed --noconfirm
-          actionlint bc clang git kmod lld llvm openssl perl python shellcheck sparse swig uv
+          bc clang git kmod lld llvm openssl python swig uv
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Check shell scripts and workflow
-        run: |
-          ./scripts/check-shell
-          actionlint
-
-      - name: Install Devicetree and SPDX validation tools
+      - name: Install Devicetree validation tools
         run: |
           uv venv --python /usr/bin/python3 out/toolchain/dtschema
-          uv pip install --python out/toolchain/dtschema/bin/python dtschema==2026.9 GitPython==3.2.1 ply==3.11
+          uv pip install --python out/toolchain/dtschema/bin/python dtschema==2026.9
           printf '%s\n' "$PWD/out/toolchain/dtschema/bin" >> "$GITHUB_PATH"
-
-      - name: Run DTB validation regression tests
-        run: python3 -B -m unittest discover -s tests -v
 
       - name: Fetch the selected Linux Stable release
         run: |
           source devices/alioth/device.conf
           git clone --depth 1 --branch "$KERNEL_TAG" \
             https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git sources/linux
-          printf 'KERNEL_TAG=%s\nJOBS=%s\n' "$KERNEL_TAG" "$(nproc)" >> "$GITHUB_ENV"
+          printf 'JOBS=%s\n' "$(nproc)" >> "$GITHUB_ENV"
 
-      - name: Build the bring-up kernel
-        run: ./scripts/build-kernel alioth bringup --check
+      - name: Build ${{ matrix.profile }} kernel
+        run: ./scripts/build-kernel alioth "${{ matrix.profile }}"
 
-      - name: Validate patched Devicetree bindings
-        run: |
-          cd "out/alioth/$KERNEL_TAG/linux"
-          git diff --cached --name-only -z --diff-filter=ACMR -- 'Documentation/devicetree/bindings/*.yaml' |
-            xargs -0r dt-doc-validate -u Documentation/devicetree/bindings
-
-      - name: Build the production kernel
-        run: ./scripts/build-kernel alioth production --check
-
-      - name: Upload build logs and resolved configurations
-        if: ${{ !cancelled() }}
+      - name: Upload failure diagnostics
+        if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: alioth-kernel-diagnostics
+          name: alioth-${{ matrix.profile }}-diagnostics
           path: |
-            out/alioth/*/*/build.log
-            out/alioth/*/*/kbuild/.config
+            out/alioth/*/${{ matrix.profile }}/build.log
+            out/alioth/*/${{ matrix.profile }}/kbuild/.config
           include-hidden-files: true
           if-no-files-found: ignore

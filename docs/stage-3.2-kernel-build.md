@@ -23,7 +23,7 @@ make -C "$source" O="$output" ARCH=arm64 LLVM=1 -j16 \
     INSTALL_MOD_PATH="$module_stage" modules_install
 ```
 
-The build entry points run ShellCheck on project shell code. Before compiling the kernel and modules, `build-kernel` builds only the selected DTB and runs `dt-mk-schema` directly. The DTB gate requires the schemas named by the device configuration and rejects validation diagnostics even when `dt-validate` exits zero. It also checks the compatible strings and fixed `/reserved-memory` intervals. Each profile saves its validated database as `processed-schema.json` beside the Kbuild directory. [Host setup](../README.md#build-an-alioth-kernel)
+Before compiling the kernel and modules, `build-kernel` builds only the selected DTB and runs `dt-mk-schema` directly. The DTB gate requires the schemas named by the device configuration and rejects validation diagnostics even when `dt-validate` exits zero. It also checks the compatible strings and fixed `/reserved-memory` intervals. Each profile saves its validated database as `processed-schema.json` beside the Kbuild directory. [Host setup](../README.md#构建内核)
 
 ## Link fix
 
@@ -31,22 +31,8 @@ Built-in Qualcomm Type-C selects `DRM_AUX_HPD_BRIDGE`. Its missing `DRM_KMS_HELP
 
 ## Build artifacts
 
-Paths are relative to `out/alioth/v7.3.7/<profile>/`. Releases are `7.3.7-alioth-bringup` and `7.3.7-alioth-production`. Each profile has one Alioth DTB and 44 AArch64 modules with dependency and alias indices. Kbuild runs `depmod` against `System.map`. The staged module directory maps to `/usr/lib/modules/<kernelrelease>/` on Arch Linux ARM.
+Paths are relative to `out/alioth/v7.3.7/<profile>/`. Releases are `7.3.7-alioth-bringup` and `7.3.7-alioth-production`. Each profile produces one Alioth DTB (`kbuild/arch/arm64/boot/dts/qcom/sm8250-xiaomi-alioth.dtb`), `kbuild/arch/arm64/boot/Image`, `kbuild/vmlinux`, `kbuild/System.map`, `kbuild/.config`, `build.log`, and the staged AArch64 module tree under `modules/lib/modules/<kernelrelease>/` with `depmod` indices (mapping to `/usr/lib/modules/<kernelrelease>/` on Arch Linux ARM).
 
-The build entry point removes the profile's `kernel-build.state` before rebuilding and publishes a new record after Kbuild, module installation, input verification and a final managed source check succeed. The record tracks the pinned commit and the local file state of source inputs and artifacts. A failed rebuild leaves the profile ineligible for packing. Rebuild any older, copied or modified output before packaging. The initial state-record rebuild took 30 s for bring-up and 21 s for production.
+The build entry point removes the profile's `kernel-build.state` before rebuilding and publishes a new record after Kbuild, module installation, input verification and a final managed source check succeed. The record tracks the pinned commit and the local file state of source inputs and artifacts. A failed rebuild leaves the profile ineligible for packing.
 
-| Profile | Completed build | Incremental | Logs in profile directory |
-| --- | ---: | ---: | --- |
-| Bring-up | 17 s after link fix | 7 s | `terminal.log`, `rebuild.log`, `build.log` |
-| Production | 175 s from a fresh output tree | 6 s | `full-build.log`, `build.log` |
-
-| Artifact | Path | Bring-up bytes | Production bytes |
-| --- | --- | ---: | ---: |
-| Image | `kbuild/arch/arm64/boot/Image` | 18,450,440 | 16,680,968 |
-| vmlinux | `kbuild/vmlinux` | 23,906,792 | 21,939,792 |
-| Alioth DTB | `kbuild/arch/arm64/boot/dts/qcom/sm8250-xiaomi-alioth.dtb` | 120,404 | 120,404 |
-| System.map | `kbuild/System.map` | 3,339,680 | 3,201,579 |
-| Config | `kbuild/.config` | 136,289 | 135,287 |
-| Module tree, apparent size | `modules/lib/modules/<kernelrelease>/` | 4,923,667 | 4,561,964 |
-
-Firmware loads from the filesystem. Early WLAN needs the K11A bundle and signed regulatory database in the initramfs. Accelerator modules use their firmware when loaded. [WLAN](../devices/alioth/server-hardware.md#firmware-input-for-the-first-k40-image) · [Accelerators](../devices/alioth/acceleration.md#firmware-staging)
+Firmware loads from the filesystem. Early WLAN needs the K11A bundle and signed regulatory database in the initramfs. Accelerator modules use their firmware when loaded. [WLAN](../devices/alioth/server-hardware.md#firmware-input) · [Accelerators](../devices/alioth/acceleration.md#firmware-staging)

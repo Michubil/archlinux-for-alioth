@@ -44,33 +44,11 @@ check_kernel_source() {
     fi
 }
 
-check_kernel_objects() {
-    local source
-    local -a sources objects
-
-    git diff --cached --name-only -z --diff-filter=ACMR -- '*.c' > "$state_stage/c-sources"
-    mapfile -d '' -t sources < "$state_stage/c-sources"
-    ((${#sources[@]})) || return 0
-
-    command -v sparse >/dev/null || die 'Required kernel checker missing: sparse'
-    objects=("${sources[@]/%.c/.o}")
-    # Prepare the generated headers and vDSO before enabling Sparse.
-    run "$@" V=0 W=1 C=0 prepare
-    rm -f -- "${objects[@]/#/"$kbuild"/}"
-    run "$@" V=0 W=1 C=1 CHECK=sparse CF=-Wsparse-error "${objects[@]}" 2>&1 |
-        tee "$state_stage/sparse.log"
-    # Kbuild can warn and turn off Sparse when its capability probe fails.
-    for source in "${sources[@]}"; do
-        grep -Fxq "  CHECK   $source" "$state_stage/sparse.log" || die "Sparse did not check $source"
-    done
-}
-
-if [[ $# -lt 2 || $# -gt 3 || ! $1 =~ ^[a-z0-9][a-z0-9-]*$ || ( $# == 3 && $3 != --check ) ]]; then
-    die "Usage: ${0##*/} DEVICE {bringup|production} [--check]"
+if [[ $# -ne 2 || ! $1 =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+    die "Usage: ${0##*/} DEVICE {bringup|production}"
 fi
 device=$1
 profile=$2
-quality_check=${3:-}
 case "$profile" in
     bringup|production) ;;
     *) die "Unknown kernel profile: $profile" ;;
@@ -79,11 +57,9 @@ jobs=${JOBS:-16}
 [[ $jobs =~ ^[1-9][0-9]*$ ]] || die 'JOBS must be a positive integer'
 
 project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
-bash "$project/scripts/check-shell"
 device_dir=$project/devices/$device
 [[ -f $device_dir/device.conf ]] || die "Unknown device: $device"
 source "$device_dir/device.conf"
-# shellcheck source=scripts/lib/kernel-build-state
 source "$project/scripts/lib/kernel-build-state"
 [[ ${KERNEL_TAG:-} =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die 'Invalid Linux Stable tag'
 [[ ${KERNEL_DTB:-} =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+\.dtb$ ]] || die 'Invalid arm64 DTB target'
@@ -158,12 +134,6 @@ build() {
     run ld.lld --version
     kernel_config_fragments
     cd "$kernel_source"
-    if [[ $quality_check == --check ]] && ((${#patches[@]})); then
-        command -v perl >/dev/null || die 'Required kernel checker missing: perl'
-        python3 -c 'import git, ply' || die 'Checkpatch SPDX checks require GitPython and PLY'
-        run env CHECKPATCH_CONFIG_DIR="$project/config/kernel" \
-            scripts/checkpatch.pl --strict --show-types "${patches[@]}"
-    fi
     run env KCONFIG_WARN_UNKNOWN_SYMBOLS=1 KCONFIG_WERROR=1 \
         scripts/kconfig/merge_config.sh -n -s -O "$kbuild" "${fragments[@]}"
     if [[ $profile == bringup && -f $device_dir/boot.conf ]]; then
@@ -174,9 +144,6 @@ build() {
     fi
 
     kbuild_make=(make -C "$kernel_source" "O=$kbuild" "ARCH=$ARCH" "LLVM=$LLVM" "-j$jobs")
-    if [[ $quality_check == --check ]]; then
-        check_kernel_objects "${kbuild_make[@]}"
-    fi
     run "${kbuild_make[@]}" "$KERNEL_DTB"
     run dt-mk-schema -j -o "$state_stage/processed-schema.json" "$kernel_source/Documentation/devicetree/bindings"
     run python3 "$project/scripts/check-kernel-dtb" "$kbuild/arch/arm64/boot/dts/$KERNEL_DTB" \

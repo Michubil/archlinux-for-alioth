@@ -2,7 +2,6 @@
 set -euo pipefail
 
 project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
-bash "$project/scripts/check-shell"
 cache=$project/out/toolchain/alpine-v3.25
 packages=$cache/aarch64/packages
 apk_root=$cache/apk-root

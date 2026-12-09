@@ -1,32 +1,32 @@
 # Redmi K40 hardware and Linux 7.3.7 coverage
 
-The target specification is Snapdragon 870, 8 GB LPDDR5 and 128 GB UFS 3.1. Confirm the actual RAM map, UFS part and board variants on the unit. [Stock evidence](vendor.md) · [Source revisions](sources.md)
+The sole target unit is China `M2012K11AC` with Snapdragon 870 (SM8250 v2.1), 8 GB LPDDR5, 128 GB UFS (`WDC SDINFDK4-128G`), QCA6390 WLAN (`17cb:1101` / `17cb:0108`), 4520 mAh battery, and `OS1.0.3.0.TKHCNXM` firmware. All P0 subsystems booted on `7.3.7-alioth-bringup`. [Target unit capture](target-unit.md) · [Stock evidence](vendor.md) · [Source revisions](sources.md)
 
 ## P0 server and bring-up hardware
 
 ### Core platform and storage
 
-| Hardware | Linux path and board evidence |
+| Hardware | Verified Linux path |
 | --- | --- |
-| CPU and interrupts | SM8250 models four Cortex-A55 and four Cortex-A77 CPUs in 4+3+1 frequency domains. PSCI/SMCCC, GICv3, the architectural timer and Qualcomm PDC come from the SoC tree. |
-| RAM and firmware | ABL and secure firmware establish DRAM, SMEM and the RPMh command DB. Linux consumes the live FDT and keeps fixed carveouts from the stock board and SoC trees. [Reservations](vendor.md#reserved-memory-in-the-vendor-source) |
-| UFS `1d84000` | `SCSI_UFS_QCOM`, QMP UFS PHY and SCSI disk support. The Xiaomi common DTS supplies regulator phandles and the board adds private HS-G4 timing. [Board wiring](vendor.md#board-wiring) |
-| SoC power and I/O | RPMh/GCC, AOSS, SM8250 interconnect, EPSS, SPMI PMIC arbiter and TLMM. Retain the apps and Adreno SMMUs and the shared rail dependencies. QUP GENI supplies buses such as SE15 I²C and SE6 UART. |
+| CPU and interrupts | SM8250 models four Cortex-A55 and four Cortex-A77 CPUs in 4+3+1 frequency domains (`policy0` 1.80 GHz, `policy4` 2.42 GHz, `policy7` currently 2.84 GHz pending 3.187 GHz OPP). PSCI/SMCCC, GICv3, architectural timer and Qualcomm PDC work from upstream SoC DTSI. |
+| RAM and firmware | ABL establishes live DRAM banks (`80894000`–`27fffffff`), SMEM and RPMh command DB. Linux keeps 23 fixed carveouts matching `/proc/iomem`. |
+| UFS `1d84000` | `SCSI_UFS_QCOM` and QMP UFS PHY probe `WDC SDINFDK4-128G` (`rev=1270`, 6 LUNs, 4096-byte logical blocks) cleanly using upstream timing and PM8150 L17/L6/S4/L5/L9 rails. |
+| SoC power and I/O | RPMh/GCC, AOSS reset, refgen regulator, SM8250 interconnect, EPSS, SPMI PMIC arbiter, apps/Adreno SMMUs, and TLMM (`gpio-reserved-ranges = <28 4>, <40 4>`). |
 
 ### Power and thermal management
 
-| Hardware | Linux path and board evidence |
+| Hardware | Verified Linux path |
 | --- | --- |
-| PM8150B SMB5 and Gen4 | MiCode and the stock overlay provide SPMI addresses, IRQs and charger/gauge encodings. The local Power Supply driver implements telemetry. FMT/GY profiles, DS28E16 battery identity, JEITA and the BQ25970 pump remain outside that driver. |
-| Board temperature | SM8250 TSENS, Qualcomm SPMI temperature alarm and ADC5. The vendor overlay supplies XO, charger, connector and WLAN wiring, including Wi-Fi ADC `0x52` and GPIO5. [Power integration](../server-hardware.md#thermal-power-management-and-recovery) |
+| PM8150B SMB5 and Gen4 | Local `qcom-pm8150b-power` driver exposes read-only `pm8150b-usb` and `pm8150b-battery` telemetry on the 4520 mAh pack. |
+| Board temperature | SM8250 TSENS, PMIC die sensors and five populated ADC5 board thermistors (`cpu_board`, `quiet_board`, `usb_connector`, `charger_board`, `wifi_board` on `0x52` + GPIO5 Hi-Z). Unpopulated PM8150 `0x4c` (`xo_therm`) is omitted. [Power integration](../server-hardware.md#thermal-power-management-and-recovery) |
 
 ### Network, USB and recovery
 
-| Hardware | Linux path and board evidence |
+| Hardware | Verified Linux path |
 | --- | --- |
-| QCA6390 | Qualcomm PCIe/QMP plus ath11k, MHI/QRTR and WCN power sequencing. CNSS2 and the stock firmware provide module wiring and K11A board data. |
-| USB-C | DWC3/DWC3 Qualcomm, SNPS USB2 PHY and PM8150B TCPM feed ConfigFS ACM/NCM. Stock includes FSA4480 at I²C `0x42` for SBU modes. |
-| Recovery and diagnostics | APSS watchdog, PSCI, PMIC PON, PM8941 power key, GPIO Keys and Pstore/Ramoops. Stock common DTS uses PM8150 GPIO6 for Volume Up. Live reference FDT evidence defines the Ramoops interval. |
+| QCA6390 | `qcom-pcie` (Gen2 x1), QMP PCIe PHY, WCN power sequencing and `ath11k_pci` load `OS1.0.3.0.TKHCNXM` firmware (`amss.bin`, `m3.bin`, `bd_k11a.elf`) and register `wlan0`. |
+| USB-C | DWC3 high-speed on UTMI, SNPS USB2 PHY and PM8150B TCPM feed ConfigFS NCM (`192.168.77.2/30`) and ACM (`/dev/ttyACM0`). |
+| Recovery and diagnostics | APSS watchdog (`/dev/watchdog0`), PSCI, PMIC PON (`mode-bootloader` / `mode-recovery`), PM8941 power/resin keys, PM8150 GPIO6 Volume Up, `simpledrm` bring-up console (`tty0`) and `pstore`. |
 
 ## P1 accelerators and media interfaces
 
@@ -38,8 +38,6 @@ The target specification is Snapdragon 870, 8 GB LPDDR5 and 128 GB UFS 3.1. Conf
 
 [Selected interfaces and firmware](../acceleration.md)
 
-## Optional and out-of-scope peripherals
+## Out-of-scope peripherals
 
-- Display and touch use vendor DSI/panel and FocalTech paths. Community work carries AMS667XX01 and FT8756 support. Check the populated revision if local display or touch becomes required.
-- QCA6390 Bluetooth uses QUP SE6 and shares the WLAN PMU. Keep that PMU for Wi-Fi.
-- Camera/CCI, PM8150L flash, fingerprint, NFC, cellular/GNSS, audio/CS35L41, haptics, IR and accessory sensors remain outside the server scope. Retain shared dependencies and reserved memory.
+- Display (`1080x2400` panel, used only via ABL `simple-framebuffer` in `bringup`), touch, QCA6390 Bluetooth (shares WLAN PMU), camera/CCI, PM8150L flash, fingerprint (`Truly/fpc`), NFC, external SDX55 cellular modem, audio/CS35L41, haptics, IR and accessory sensors remain outside the server scope while retaining shared dependencies and reserved memory.
