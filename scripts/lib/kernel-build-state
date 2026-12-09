@@ -18,7 +18,7 @@ check_bringup_builtins() {
 }
 
 kernel_file_state() {
-    LC_ALL=C TZ=UTC0 stat --printf='%n\0%f\0%i\0%s\0%y\0%z\0' -- "$@"
+    LC_ALL=C sha256sum --zero -- "$@"
 }
 
 kernel_inputs_state() (
@@ -38,8 +38,8 @@ kernel_build_state() (
     cd -- "$output" || exit
     local file
     local -a files=(kbuild/arch/arm64/boot/Image "kbuild/arch/arm64/boot/dts/$KERNEL_DTB"
-        kbuild/vmlinux kbuild/System.map kbuild/.config kbuild/include/config/kernel.release
-        kbuild/usr/gen_init_cpio ../linux/usr/gen_initramfs.sh build.log)
+        kbuild/.config kbuild/include/config/kernel.release
+        kbuild/usr/gen_init_cpio ../linux/usr/gen_initramfs.sh)
 
     for file in "${files[@]}"; do
         [[ -f $file && -s $file && ! -L $file ]] || exit 1
