@@ -33,7 +33,7 @@ Built-in Qualcomm Type-C selects `DRM_AUX_HPD_BRIDGE`. Its missing `DRM_KMS_HELP
 
 Paths are relative to `out/alioth/v7.3.7/<profile>/`. Releases are `7.3.7-alioth-bringup` and `7.3.7-alioth-production`. Each profile has one Alioth DTB and 44 AArch64 modules with dependency and alias indices. Kbuild runs `depmod` against `System.map`. The staged module directory maps to `/usr/lib/modules/<kernelrelease>/` on Arch Linux ARM.
 
-The build entry point removes the profile's `kernel-build.state` before rebuilding and publishes a new record after Kbuild, module installation, input verification and a final managed source check succeed. The record tracks the pinned commit and the local file state of source inputs and artifacts. A failed rebuild leaves the profile ineligible for packing. Rebuild any older, copied or modified output before packaging. The initial state-record rebuild took 30 s for bring-up and 21 s for production.
+The build entry point removes the profile's `kernel-build.state` before rebuilding and publishes a new record after Kbuild, module installation, input verification and a final managed source check succeed. The record tracks the pinned commit and hashes the source inputs and kernel files used by the RAM image packer, excluding logs and debug artifacts. The staged module tree still has its own file-state check. A failed rebuild leaves the profile ineligible for packing. Rebuild if the record is missing or does not match. The initial state-record rebuild took 30 s for bring-up and 21 s for production.
 
 | Profile | Completed build | Incremental | Logs in profile directory |
 | --- | ---: | ---: | --- |
