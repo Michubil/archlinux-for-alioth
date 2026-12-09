@@ -127,8 +127,16 @@ Verified on 2026-12-09 by keeping slot A untouched and flashing the `bringup` im
 - **Board thermistors and watchdog**: All five populated PMIC ADC5 board thermistors (`cpu_board`, `quiet_board`, `usb_connector`, `charger_board`, `wifi_board`: 34.5–38.0 °C), three PMIC die sensors, all SoC TSENS zones, and `qcom_wdt` (`/dev/watchdog0` at `17c10000.watchdog`) probed cleanly.
 - **Live `/proc/iomem` RAM banks**: `0x80894000–0x808fffff`, `0x85e00000–0x861fffff`, `0x8681c000–0x868fffff`, `0x92700000–0x9bffffff`, `0x9e400000–0xafffffff`, `0xb0100000–0xb03fffff`, `0xb1400000–0xbbafffff`, `0xc0000000–0x27fffffff` (with `0x9c000000–0x9e3fffff` reserved for `simpledrm` and `0xb0000000–0xb00fffff` reserved for `ramoops`).
 
+## Rooted slot A captures (`adb shell su`)
+
+Captured read-only from slot A Android after enabling KernelSU Next `v1.0.9`:
+
+- **`bootctl` HAL**: `android.hardware.boot@1.2::IBootControl` active (`slot 0` current/bootable/successful; `slot 1` bootable, `successful=0`).
+- **Live `/sys/firmware/fdt`** (`904,175` bytes): all 22 fixed hardware reservations (`0x80000000–0xb13fffff`) match the mainline DTB byte-for-byte; `0xb0000000–0xb00fffff` (`ramoops`) sits cleanly in the free 4 MiB gap before `0xb0400000` (`disp_rdump_region`).
+- **Factory WLAN MAC source**: `/dev/block/sda22` (`PARTLABEL=persist`, `ext4`), file `/wlan_mac.bin` (18 bytes, format `wlan0=<12-hex-MAC>`).
+- **Exact block device mapping**: `boot_a` = `sde12`, `boot_b` = `sde37`, `dtbo_a` = `sde18`, `dtbo_b` = `sde43`, `persist` = `sda22`, `super` = `sda30`, `userdata` = `sda35`.
+
 ## Remaining follow-ups
 
-1. **CPU7 3.187 GHz OPP**: Mainline logged `cpu cpu7: Voltage update failed freq=3187200` and capped `policy7` at `2841600` kHz (`policy0` `1804800`, `policy4` `2419200`). Add the Snapdragon 870 (`sm8250-ac`) 3.187 GHz OPP/speedbin alignment.
-2. **Ramoops and reboot modes**: Confirm `CONFIG_PSTORE_RAM` / `ramoops@b0000000` binding and reset retention, and test `reboot bootloader` via `&pon` (`mode-bootloader = <0x2>`).
-3. **Live FDT and accelerators**: Capture live `/sys/firmware/fdt` (from rooted slot A or mainline slot B) and validate Wi-Fi association/MAC, GPU (`adreno`), VPU (`venus`), and DSP (`adsp`/`cdsp`) separately. [Accelerator acceptance](../acceleration.md#first-hardware-checks)
+1. **Remote slot-B verification of new build**: Verify `cpu7` reaches `3187200` kHz (`cpu7_opp22`), verify `ramoops@b0000000` (`max-reason = <5>`, `LOG_BUF_SHIFT=18`) binding and warm-reset retention, and verify reading `/wlan_mac.bin` from read-only `persist` (`CONFIG_EXT4_FS=y`).
+2. **Wi-Fi and accelerators**: Validate `wlan0` 5 GHz association with provisioned MAC, and validate GPU (`adreno`), VPU (`venus`), and DSP (`adsp`/`cdsp`) separately. [Accelerator acceptance](../acceleration.md#first-hardware-checks)

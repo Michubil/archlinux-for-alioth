@@ -164,6 +164,7 @@
 			reg = <0x0 0xb0000000 0x0 0x00100000>;
 			record-size = <0x00040000>;
 			console-size = <0x00080000>;
+			max-reason = <5>;
 			no-map;
 		};
 
@@ -302,6 +303,14 @@
 &cdsp {
 	firmware-name = "qcom/sm8250/xiaomi/alioth/cdsp.mdt";
 	status = "okay";
+};
+
+/* Snapdragon 870 prime-core boost step (sm8250.dtsi defines up to cpu7_opp21). */
+&cpu7_opp_table {
+	cpu7_opp22: opp-3187200000 {
+		opp-hz = /bits/ 64 <3187200000>;
+		opp-peak-kBps = <8368000 51609600>;
+	};
 };
 
 &gmu {

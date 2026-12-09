@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Write an AOSP boot image directly to boot_a or boot_b with read-back SHA-256
+# verification (works on native Linux or rooted Android without Fastboot).
+# Adapted from steamosforalioth's alioth-write-boot.
+#
+# Usage: alioth-write-boot <boot.img> --slot <_a|_b> [--yes]
+set -euo pipefail
+
+PART_SIZE=$((0xC000000)) # 192 MiB on Alioth (verified via fastboot getvar)
+
+log() { printf 'alioth-write-boot: %s\n' "$*" >&2; }
+die() { log "$*"; exit 1; }
+
+IMG=""
+SLOT=""
+YES=0
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --slot) SLOT=${2:-}; shift ;;
+        --yes) YES=1 ;;
+        -*) die "Unknown option: $1" ;;
+        *) [[ -z $IMG ]] || die "Expected a single boot image"; IMG=$1 ;;
+    esac
+    shift
+done
+
+[[ -n $IMG && -n $SLOT ]] || die "Usage: ${0##*/} <boot.img> --slot <_a|_b> [--yes]"
+[[ $EUID -eq 0 ]] || die "Root privileges required"
+[[ -f $IMG ]] || die "Missing image: $IMG"
+
+case "$SLOT" in
+    _a|_b) ;;
+    *) die "Slot must be _a or _b, got '$SLOT'" ;;
+esac
+
+magic=$(head -c 8 "$IMG")
+[[ $magic == "ANDROID!" ]] || die "$IMG does not start with 'ANDROID!'"
+
+size=$(stat -c %s "$IMG")
+((size > 0 && size <= PART_SIZE)) || die "Image size $size is outside (0, $PART_SIZE]"
+
+if [[ -n ${ALIOTH_BOOT_DEV_DIR:-} ]]; then
+    devdir=$ALIOTH_BOOT_DEV_DIR
+elif [[ -d /dev/disk/by-partlabel ]]; then
+    devdir=/dev/disk/by-partlabel
+elif [[ -d /dev/block/by-name ]]; then
+    devdir=/dev/block/by-name
+else
+    die "Neither /dev/disk/by-partlabel nor /dev/block/by-name exists"
+fi
+
+dev="$devdir/boot$SLOT"
+[[ -b $dev ]] || die "$dev is not a block device"
+real=$(readlink -f "$dev")
+
+if command -v lsblk >/dev/null 2>&1; then
+    label=$(lsblk -no PARTLABEL "$real" 2>/dev/null | head -n 1 | tr -d ' ')
+    [[ $label == "boot$SLOT" ]] || die "$dev -> $real has PARTLABEL '$label', expected boot$SLOT"
+fi
+
+part_bytes=$(blockdev --getsize64 "$real")
+((size <= part_bytes)) || die "Image $size bytes exceeds $real ($part_bytes bytes)"
+
+want=$(sha256sum "$IMG" | cut -d' ' -f1)
+log "$IMG ($size bytes, sha256 ${want:0:12}) -> $real (boot$SLOT, $part_bytes bytes)"
+
+if [[ $YES -ne 1 ]]; then
+    [[ -t 0 ]] || die "Non-interactive run requires --yes"
+    printf 'alioth-write-boot: type WRITE to flash boot%s: ' "$SLOT" >&2
+    read -r confirm
+    [[ $confirm == WRITE ]] || die "Aborted"
+fi
+
+dd if="$IMG" of="$real" bs=1M conv=fsync status=none
+blockdev --flushbufs "$real"
+
+got=$(dd if="$real" bs=1M iflag=count_bytes count="$size" status=none | sha256sum | cut -d' ' -f1)
+[[ $got == "$want" ]] ||
+    die "Read-back mismatch: wrote ${want:0:12}, read ${got:0:12} — DO NOT REBOOT"
+
+log "Read-back verified (sha256 ${got:0:12}) on boot$SLOT."
