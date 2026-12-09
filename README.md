@@ -40,6 +40,20 @@ export PATH="$PWD/out/toolchain/dtschema/bin:$PATH"
 
 生成的镜像位于 `out/alioth/<tag>/bringup/boot-image/boot.img`，部署到非活动槽位 B（擦除 `dtbo_b`、写入 `boot_b`、切换到槽位 B），不改动槽位 A。完整部署与恢复流程见 [Bring-up 镜像与上机指南](docs/stage-3.3-first-boot.md)。
 
+## 构建原生 Arch Linux ARM 系统镜像（阶段 B）
+
+构建 `production` 启动镜像（带 Btrfs `switch_root` initramfs，规避 ABL 追加 `init=/init`）与原生 AArch64 Arch Linux ARM Btrfs 根文件系统镜像（集成生产内核模块、K11A Wi-Fi/加速固件、`systemd-networkd` + `iwd`、首次启动自动扩容/从 `persist` 写入原机 MAC/标记 A/B 槽位 `successful` 与 `qcom_wdt` 硬件看门狗）：
+
+```bash
+./scripts/build-kernel alioth production
+./scripts/build-production-boot-image alioth
+sudo ./scripts/build-rootfs alioth \
+    --ssh-key /path/to/id_ed25519.pub \
+    --wifi-psk /path/to/your-wifi.psk
+```
+
+完整设计与部署注意事项见 [Arch Linux ARM 根文件系统与生产镜像指南](docs/stage-4-arch-rootfs.md)。
+
 ## 验证与 CI
 
 GitHub Actions 在代码/配置变更时并行构建 `bringup` 与 `production` 两个 profile（跳过纯文档改动），并在构建前完成 Kconfig 严格合并与 DTB schema / 保留内存校验。详见 [测试说明](docs/testing.md)。

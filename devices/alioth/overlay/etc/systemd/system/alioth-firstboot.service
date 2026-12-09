@@ -1,0 +1,14 @@
+[Unit]
+Description=Alioth first-boot filesystem expansion, MAC provisioning, and slot confirmation
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target sysinit.target
+ConditionPathExists=/var/lib/alioth-firstboot-pending
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/alioth/alioth-firstboot
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target

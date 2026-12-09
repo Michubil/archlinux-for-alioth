@@ -1,0 +1,93 @@
+#!/bin/sh
+# Production initramfs PID 1 for Redmi K40 (alioth).
+# Uses custom alioth.root= so ABL's appended root= / init=/init never override
+# the target root filesystem or systemd (/sbin/init).
+PATH=/sbin:/bin
+export PATH
+
+mount -t devtmpfs -o nosuid,mode=0755 devtmpfs /dev
+exec </dev/console >/dev/console 2>&1
+mount -t proc -o nosuid,nodev,noexec proc /proc
+mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
+mkdir -p /newroot
+
+log() {
+    printf '<6>alioth-init: %s\n' "$1" > /dev/kmsg
+    printf 'alioth-init: %s\n' "$1"
+}
+
+fail() {
+    printf '<3>alioth-init: %s\n' "$1" > /dev/kmsg
+    printf 'alioth-init: ERROR: %s\n' "$1"
+    cat /proc/partitions
+    if [ "$rescue" = 1 ]; then
+        exec /bin/sh
+    fi
+    log 'rebooting in 15s for A/B slot recovery'
+    sleep 15
+    reboot -f
+}
+
+by_partlabel() {
+    for u in /sys/class/block/*/uevent; do
+        [ -f "$u" ] || continue
+        if grep -qx "PARTNAME=$1" "$u"; then
+            d=${u%/uevent}
+            printf '/dev/%s\n' "${d##*/}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+rootarg=""
+alioth_root=""
+rootsubvol="@"
+rootfstype="btrfs"
+rescue=0
+
+for arg in $(cat /proc/cmdline); do
+    case "$arg" in
+        alioth.root=*) alioth_root=${arg#alioth.root=} ;;
+        alioth.rootsubvol=*) rootsubvol=${arg#alioth.rootsubvol=} ;;
+        alioth.rootfstype=*) rootfstype=${arg#alioth.rootfstype=} ;;
+        alioth.rescue=1) rescue=1 ;;
+        root=*) rootarg=${arg#root=} ;;
+    esac
+done
+[ -n "$alioth_root" ] && rootarg=$alioth_root
+[ -n "$rootarg" ] || fail 'no root specified (set alioth.root=PARTLABEL=...)'
+
+rootdev=""
+tries=0
+while [ "$tries" -lt 60 ]; do
+    case "$rootarg" in
+        PARTLABEL=*)
+            rootdev=$(by_partlabel "${rootarg#PARTLABEL=}") && break
+            ;;
+        /dev/*)
+            [ -b "$rootarg" ] && rootdev=$rootarg && break
+            ;;
+        *)
+            fail "unsupported root specification: $rootarg"
+            ;;
+    esac
+    tries=$((tries + 1))
+    sleep 0.5
+done
+[ -b "$rootdev" ] || fail "root device $rootarg did not appear within 30s"
+
+if [ "$rootfstype" = btrfs ]; then
+    mount_opts="rw,noatime,subvol=$rootsubvol,compress=zstd:1"
+else
+    mount_opts="rw,noatime"
+fi
+
+log "mounting $rootdev ($rootfstype, $mount_opts)"
+mount -t "$rootfstype" -o "$mount_opts" "$rootdev" /newroot ||
+    fail "failed to mount $rootdev as $rootfstype"
+
+[ -x /newroot/sbin/init ] || fail '/newroot/sbin/init not found or not executable'
+
+umount /proc /sys
+exec switch_root /newroot /sbin/init

@@ -1,0 +1,10 @@
+[Unit]
+Description=Mark active Alioth A/B boot slot successful in GPT
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/alioth/alioth-mark-slot-successful
+
+[Install]
+WantedBy=multi-user.target

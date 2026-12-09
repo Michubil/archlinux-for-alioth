@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# First-boot initialization for Arch Linux ARM on Redmi K40 (alioth).
+# Order matters:
+#   1. Grow Btrfs root filesystem to fill the target UFS partition.
+#   2. Provision the factory Wi-Fi MAC from read-only PARTLABEL=persist.
+#   3. Mark the active A/B GPT boot slot successful (only after steps 1-2 succeed).
+#   4. Remove the firstboot sentinel.
+set -euo pipefail
+
+SENTINEL=/var/lib/alioth-firstboot-pending
+MAC_LINK=/etc/systemd/network/10-alioth-wlan.link
+PERSIST_DEV=/dev/disk/by-partlabel/persist
+MARK_SLOT=/usr/lib/alioth/alioth-mark-slot-successful
+
+log() { printf 'alioth-firstboot: %s\n' "$*"; }
+
+[[ -e $SENTINEL ]] || { log 'already completed'; exit 0; }
+
+log 'expanding Btrfs root filesystem'
+btrfs filesystem resize max /
+
+if [[ ! -f $MAC_LINK && -b $PERSIST_DEV ]]; then
+    mnt=$(mktemp -d /run/alioth-persist.XXXXXX)
+    trap 'umount "$mnt" 2>/dev/null || true; rmdir "$mnt" 2>/dev/null || true' EXIT
+    if mount -t ext4 -o ro "$PERSIST_DEV" "$mnt"; then
+        if [[ -r $mnt/wlan_mac.bin ]]; then
+            raw_mac=$(sed -n 's/^wlan0=\([0-9A-Fa-f]\{12\}\).*/\1/p' "$mnt/wlan_mac.bin" | head -n 1)
+            if [[ -n $raw_mac ]]; then
+                mac=$(printf '%s' "$raw_mac" | sed 's/../&:/g; s/:$//' | tr '[:upper:]' '[:lower:]')
+                install -d -m 0755 /etc/systemd/network
+                cat > "$MAC_LINK" <<EOF
+[Match]
+Driver=ath11k_pci
+
+[Link]
+MACAddress=$mac
+EOF
+                chmod 0644 "$MAC_LINK"
+                if [[ -d /sys/class/net/wlan0 ]]; then
+                    ip link set dev wlan0 address "$mac" || true
+                fi
+                log "provisioned factory Wi-Fi MAC into $MAC_LINK"
+            fi
+        fi
+        umount "$mnt"
+    fi
+    rmdir "$mnt" 2>/dev/null || true
+    trap - EXIT
+fi
+
+if [[ -x $MARK_SLOT ]]; then
+    "$MARK_SLOT"
+fi
+
+rm -f "$SENTINEL"
+log 'completed'
