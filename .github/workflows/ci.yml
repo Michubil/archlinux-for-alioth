@@ -27,15 +27,6 @@ on:
       - 'scripts/lib/kernel-build-state'
       - '.github/workflows/ci.yml'
   workflow_dispatch:
-    inputs:
-      profile:
-        description: Kernel profile to build
-        type: choice
-        default: all
-        options:
-          - all
-          - bringup
-          - production
 
 permissions:
   contents: read
@@ -57,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.profile != 'all' && format('["{0}"]', inputs.profile) || '["bringup","production"]') }}
+        profile: [bringup, production]
     steps:
       - name: Install Arch build tools
         run: >-
@@ -144,7 +135,6 @@ jobs:
           export SOURCE_DATE_EPOCH
           export KBUILD_BUILD_TIMESTAMP="$(date -u -d "@$SOURCE_DATE_EPOCH")"
           mkdir -p "$CCACHE_DIR"
-          ccache -z
           ./scripts/build-kernel alioth "${{ matrix.profile }}"
 
       - name: Save ccache
@@ -153,28 +143,6 @@ jobs:
         with:
           path: .ccache
           key: ccache-${{ matrix.profile }}-${{ steps.meta.outputs.kernel_tag }}-${{ steps.meta.outputs.clang_ver }}-${{ hashFiles('config/kernel/**', 'devices/alioth/config/**', 'devices/alioth/patches/**') }}
-
-      - name: Write build summary
-        if: ${{ always() && !cancelled() && (steps.build.outcome == 'success' || steps.build.outcome == 'failure') }}
-        env:
-          CCACHE_DIR: ${{ github.workspace }}/.ccache
-        run: |
-          source devices/alioth/device.conf
-          out="out/alioth/${KERNEL_TAG}/${{ matrix.profile }}"
-          {
-            printf '### Alioth kernel (`%s` / `%s`)\n\n' "${{ matrix.profile }}" "$KERNEL_TAG"
-            if [[ -f "$out/kbuild/include/config/kernel.release" ]]; then
-              rel=$(< "$out/kbuild/include/config/kernel.release")
-              img_bytes=$(stat -c %s "$out/kbuild/arch/arm64/boot/Image" 2>/dev/null || echo 0)
-              dtb_bytes=$(stat -c %s "$out/kbuild/arch/arm64/boot/dts/$KERNEL_DTB" 2>/dev/null || echo 0)
-              mod_count=$(find "$out/modules" -name '*.ko' 2>/dev/null | wc -l)
-              printf -- '- Release: `%s`\n' "$rel"
-              printf -- '- Image: `%s` bytes | DTB: `%s` bytes | Modules: `%s`\n' "$img_bytes" "$dtb_bytes" "$mod_count"
-            fi
-            printf '\n```text\n'
-            ccache -s || true
-            printf '```\n'
-          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload failure diagnostics
         if: ${{ failure() }}

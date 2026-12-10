@@ -3,7 +3,7 @@
 This stage separates portable Arch Linux ARM server configuration (`rootfs/server/`) from Alioth hardware adaptation (`devices/alioth/{overlay,tools}/`) and produces two deployable artifacts on the x86_64 host:
 
 1. **Production boot image** (`out/alioth/<tag>/production/boot-image/boot.img`): AOSP header v0, `BOOT_RAMDISK_OFFSET=0x02000000`, `7.3.7-alioth-production` `Image.gz-dtb`, minimal BusyBox `switch_root` initramfs (`initramfs/production/init`), and early K11A WLAN firmware.
-2. **Arch Linux ARM Btrfs rootfs image** (`out/alioth/<tag>/production/rootfs/archlinux-alioth-btrfs.img`): 4096-byte sector Btrfs filesystem (`@`, `@home`, `@var-log`, `@snapshots`) populated from official `ArchLinuxARM-aarch64-latest.tar.gz` with production kernel modules, stock WLAN and acceleration firmware, systemd networking (`systemd-networkd` + `iwd` + `systemd-timesyncd` with China/global NTP servers), key-only `sshd`, hardware watchdog (`RuntimeWatchdogSec=30s`), QCA6390 Wi-Fi power-save disabled (`# CONFIG_CFG80211_DEFAULT_PS is not set` + udev `iw`), and Alioth first-boot / A/B slot tools.
+2. **Arch Linux ARM Btrfs rootfs image** (`out/alioth/<tag>/production/rootfs/archlinux-alioth-btrfs.img`): 4096-byte sector Btrfs filesystem (`@`, `@home`, `@var-log`, `@snapshots`) populated from official `ArchLinuxARM-aarch64-latest.tar.gz` with production kernel modules, stock WLAN and acceleration firmware, systemd networking (`systemd-networkd` + `iwd` + `systemd-timesyncd` with China/global NTP servers), key-only `sshd`, hardware watchdog (`RuntimeWatchdogSec=30s`), QCA6390 Wi-Fi power-save disabled (`# CONFIG_CFG80211_DEFAULT_PS is not set`), and Alioth first-boot / A/B slot tools.
 
 ## Key Alioth design invariants
 
