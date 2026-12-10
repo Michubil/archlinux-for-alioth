@@ -27,5 +27,5 @@ Run these checks during an authorized Alioth hardware phase on inactive slot B w
 
 1. Verify boot to initramfs, USB ACM console, USB NCM/SSH, and read-only UFS/partition discovery. *(Verified on `7.3.7-alioth-bringup`.)*
 2. Verify WLAN firmware load (`wlan0`), persistent MAC provisioning, 5 GHz association, reconnect, PM8150B telemetry, thermal readings, and watchdog reset.
-3. On native Arch Linux ARM, verify local boot, Btrfs, systemd, and networking without NAS, then test optional NAS access and Podman independently.
+3. On native Arch Linux ARM, verify local boot, Btrfs, systemd, and networking without NAS, then test optional NAS access and Docker independently.
 4. Verify GPU rendering, VPU decode/encode with target formats, and ADSP/CDSP workloads independently. [Accelerator validation](../devices/alioth/acceleration.md)

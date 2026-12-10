@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Configure or tear down a standalone ConfigFS USB NCM emergency management
+# interface (debug0) on a600000.usb for production Arch Linux ARM.
+# Reuses system systemd-networkd (30-usb-debug.network) and sshd.
+#
+# Usage: alioth-usb-ncm {start|stop}
+set -euo pipefail
+
+if [[ -r /etc/default/alioth-usb-ncm ]]; then
+    # shellcheck disable=SC1091
+    source /etc/default/alioth-usb-ncm
+fi
+
+GADGET=/sys/kernel/config/usb_gadget/alioth-ncm
+NCM=$GADGET/functions/ncm.usb0
+UDC=${USB_UDC:-a600000.usb}
+HOST_MAC=${USB_NCM_HOST_MAC:-02:4b:34:30:00:01}
+DEV_MAC=${USB_NCM_DEV_MAC:-02:4b:34:30:00:02}
+PRODUCT=${USB_PRODUCT:-Redmi K40 Linux}
+SERIAL=${USB_SERIAL:-alioth-ncm}
+WAIT_SECS=${USB_UDC_WAIT_SECS:-15}
+
+log() { printf 'alioth-usb-ncm: %s\n' "$*" >&2; }
+
+teardown() {
+    if [[ -d $GADGET ]]; then
+        if [[ -f $GADGET/UDC && -n $(cat "$GADGET/UDC") ]]; then
+            printf '\n' > "$GADGET/UDC" || true
+        fi
+        rm -f "$GADGET/configs/c.1/ncm.usb0"
+        for d in configs/c.1/strings/0x409 configs/c.1 functions/ncm.usb0 strings/0x409; do
+            [[ -d $GADGET/$d ]] && rmdir "$GADGET/$d" || true
+        done
+        rmdir "$GADGET" || true
+    fi
+}
+
+start_gadget() {
+    if [[ -f $GADGET/UDC && $(cat "$GADGET/UDC") == "$UDC" ]]; then
+        log "already bound to $UDC"
+        return 0
+    fi
+
+    if [[ ! -d /sys/kernel/config/usb_gadget ]]; then
+        mount -t configfs -o nosuid,nodev,noexec configfs /sys/kernel/config 2>/dev/null || true
+    fi
+
+    local tries=0
+    while [[ ! -d /sys/kernel/config/usb_gadget || ! -e /sys/class/udc/$UDC ]]; do
+        if ((tries >= WAIT_SECS)); then
+            log "timed out after ${WAIT_SECS}s waiting for ConfigFS or $UDC"
+            return 1
+        fi
+        sleep 1
+        tries=$((tries + 1))
+    done
+
+    teardown
+    trap 'teardown' ERR
+
+    mkdir -p "$GADGET/strings/0x409" "$GADGET/configs/c.1/strings/0x409" "$NCM"
+    printf '0x1d6b\n' > "$GADGET/idVendor"
+    printf '0x0104\n' > "$GADGET/idProduct"
+    printf '0xef\n' > "$GADGET/bDeviceClass"
+    printf '0x02\n' > "$GADGET/bDeviceSubClass"
+    printf '0x01\n' > "$GADGET/bDeviceProtocol"
+    printf 'Linux\n' > "$GADGET/strings/0x409/manufacturer"
+    printf '%s\n' "$PRODUCT" > "$GADGET/strings/0x409/product"
+    printf '%s\n' "$SERIAL" > "$GADGET/strings/0x409/serialnumber"
+    printf 'ncm\n' > "$GADGET/configs/c.1/strings/0x409/configuration"
+
+    printf '%s\n' "$HOST_MAC" > "$NCM/host_addr"
+    printf '%s\n' "$DEV_MAC" > "$NCM/dev_addr"
+    printf 'debug%%d\n' > "$NCM/ifname"
+    ln -s "$NCM" "$GADGET/configs/c.1/ncm.usb0"
+
+    printf '%s\n' "$UDC" > "$GADGET/UDC"
+    trap - ERR
+    log "bound NCM gadget to $UDC (host=$HOST_MAC dev=$DEV_MAC)"
+}
+
+case "${1:-}" in
+    start) start_gadget ;;
+    stop) teardown ;;
+    *) printf 'Usage: %s {start|stop}\n' "${0##*/}" >&2; exit 2 ;;
+esac

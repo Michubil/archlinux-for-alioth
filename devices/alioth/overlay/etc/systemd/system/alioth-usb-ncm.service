@@ -1,0 +1,13 @@
+[Unit]
+Description=Alioth emergency USB NCM management interface
+After=sys-kernel-config.mount local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/default/alioth-usb-ncm
+ExecStart=/usr/lib/alioth/alioth-usb-ncm start
+ExecStop=/usr/lib/alioth/alioth-usb-ncm stop
+
+[Install]
+WantedBy=multi-user.target

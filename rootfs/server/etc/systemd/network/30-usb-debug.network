@@ -1,0 +1,10 @@
+[Match]
+Name=debug0
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+Address=192.168.77.2/30
+ConfigureWithoutCarrier=yes
+LinkLocalAddressing=no

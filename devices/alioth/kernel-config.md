@@ -12,7 +12,7 @@ Both profiles use little-endian 4 KiB AArch64. The [common fragments](../../conf
 
 ## Dependency choices
 
-- Keep the native systemd and OCI interfaces, cgroup v2 with eBPF device filtering, namespaces, seccomp and local OverlayFS storage. Retain nftables inet, conntrack, NAT and FIB for Netavark, bridge/veth for rootful networking and TUN for rootless pasta. NFSv4.2 is available for optional NAS mounts after local boot. [systemd requirements](https://github.com/systemd/systemd/blob/main/README#requirements) · [Netavark backend](https://github.com/containers/netavark/blob/main/src/firewall/nft.rs)
+- Keep the native systemd and Docker container interfaces, cgroup v2 (with freezer and eBPF device filtering), namespaces, seccomp and local OverlayFS storage. Retain `nftables` (`inet`/`ipv4`/`ipv6`), `nft_compat` (`iptables-nft` xtables compatibility), `br_netfilter`, conntrack, NAT, `bridge`/`veth` and `TUN`. NFSv4.2 is available for optional NAS mounts after local boot. [systemd requirements](https://github.com/systemd/systemd/blob/main/README#requirements)
 - Keep AF_ALG hash/skcipher, MD5 and DES/CBC for the iwd startup probes. Use the signed cfg80211 database. [iwd startup checks](https://kernel.googlesource.com/pub/scm/network/wireless/iwd/+/refs/heads/master/src/main.c)
 - Keep Venus with Iris disabled for SM8250 Main 10 decode. Use the DTSI's dedicated CMA pool for the ADSP remote heap. [Accelerator choices](acceleration.md)
 - Keep Landlock, Yama, restricted unprivileged kernel logs and BPF, strict mappings, randomization and stack protection. Hardened Usercopy is compiled in with checks off by default until enabled on the kernel command line. ARM32 compatibility, Binder and unused mobile peripherals stay out of the profiles.

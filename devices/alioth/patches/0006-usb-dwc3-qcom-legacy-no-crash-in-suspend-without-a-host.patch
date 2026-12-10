@@ -1,0 +1,24 @@
+Subject: [PATCH] usb: dwc3: qcom-legacy: guard against NULL host in suspend
+
+Adapted from ROCKNIX: dwc3_qcom_read_usb2_speed() dereferences dwc->xhci
+and hcd->self.root_hub unconditionally during suspend. Guard against a
+missing or unprobed xHCI host and return USB_SPEED_UNKNOWN.
+
+---
+ drivers/usb/dwc3/dwc3-qcom-legacy.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/usb/dwc3/dwc3-qcom-legacy.c b/drivers/usb/dwc3/dwc3-qcom-legacy.c
+--- a/drivers/usb/dwc3/dwc3-qcom-legacy.c
++++ b/drivers/usb/dwc3/dwc3-qcom-legacy.c
+@@ -326,7 +326,9 @@ static enum usb_device_speed dwc3_qcom_read_usb2_speed(struct dwc3_qcom *qcom, i
+ 	/*
+ 	 * FIXME: Fix this layering violation.
+ 	 */
+-	hcd = platform_get_drvdata(dwc->xhci);
++	hcd = dwc->xhci ? platform_get_drvdata(dwc->xhci) : NULL;
++	if (!hcd || !hcd->self.root_hub)
++		return USB_SPEED_UNKNOWN;
+ 
+ #ifdef CONFIG_USB
+ 	udev = usb_hub_find_child(hcd->self.root_hub, port_index + 1);

@@ -187,11 +187,12 @@ fi
 mkdir -p "$mnt/etc/systemd/system/multi-user.target.wants" \
     "$mnt/etc/systemd/system/sysinit.target.wants" \
     "$mnt/etc/systemd/system/sockets.target.wants"
-for unit in systemd-networkd.service systemd-resolved.service iwd.service sshd.service; do
+for unit in systemd-networkd.service systemd-resolved.service iwd.service sshd.service docker.service; do
     ln -sfn "/usr/lib/systemd/system/$unit" "$mnt/etc/systemd/system/multi-user.target.wants/$unit"
 done
 ln -sfn "/etc/systemd/system/$device-firstboot.service" "$mnt/etc/systemd/system/sysinit.target.wants/$device-firstboot.service"
 ln -sfn "/etc/systemd/system/$device-mark-slot.service" "$mnt/etc/systemd/system/multi-user.target.wants/$device-mark-slot.service"
+ln -sfn "/etc/systemd/system/$device-usb-ncm.service" "$mnt/etc/systemd/system/multi-user.target.wants/$device-usb-ncm.service"
 
 if [[ $run_chroot -eq 1 ]]; then
     if [[ -e /proc/sys/fs/binfmt_misc/qemu-aarch64 || -x /usr/bin/qemu-aarch64-static ]]; then
@@ -205,12 +206,12 @@ if [[ $run_chroot -eq 1 ]]; then
         chroot "$mnt" /bin/bash -euo pipefail -c '
             pacman-key --init
             pacman-key --populate archlinuxarm
-            pacman -Syu --noconfirm --needed btrfs-progs iwd python openssh podman
+            pacman -Syu --noconfirm --needed btrfs-progs iwd python openssh docker docker-compose
             pacman -Scc --noconfirm
         '
         umount "$mnt/run" "$mnt/sys" "$mnt/proc" "$mnt/dev/pts" "$mnt/dev"
     else
-        printf 'Note: qemu-aarch64 binfmt not active; skipping in-chroot package installation (install btrfs-progs, iwd, python, podman manually or install qemu-user-static-binfmt).\n' >&2
+        printf 'Note: qemu-aarch64 binfmt not active; skipping in-chroot package installation (install btrfs-progs, iwd, python, docker, docker-compose manually or install qemu-user-static-binfmt).\n' >&2
     fi
 fi
 

@@ -14,6 +14,7 @@ This stage separates portable Arch Linux ARM server configuration (`rootfs/serve
   2. Mounts `PARTLABEL=persist` (`/dev/sda22`, ext4) read-only, parses `/wlan_mac.bin`, and writes `/etc/systemd/network/10-alioth-wlan.link` for `ath11k_pci`.
   3. Marks the active A/B GPT boot slot `successful` via `alioth-mark-slot-successful` (preventing ABL from marking the slot unbootable after 6–7 reboots).
   4. Removes `/var/lib/alioth-firstboot-pending`.
+- **Emergency USB NCM fallback (`alioth-usb-ncm.service`)**: Independent, toggleable `Type=oneshot` systemd unit that binds a ConfigFS NCM gadget (`debug0`, `192.168.77.2/30` via `systemd-networkd`) with a bounded 15 s UDC wait timeout and reuses system key-only `sshd` (disable anytime with `systemctl disable --now alioth-usb-ncm.service`).
 - **On-device kernel updates**: `alioth-write-boot` validates the `ANDROID!` header and size, writes `boot_a`/`boot_b` directly, flushes block buffers, and verifies read-back SHA-256 before reboot. `alioth-mark-slot.service` marks the newly booted slot successful once `multi-user.target` is reached.
 
 ## Host build commands
@@ -26,7 +27,7 @@ This stage separates portable Arch Linux ARM server configuration (`rootfs/serve
 
 # 2. Build Arch Linux ARM Btrfs rootfs image
 # Optional: install qemu-user-static qemu-user-static-binfmt on the Arch host
-# so pacman installs btrfs-progs, iwd, python, openssh, and podman inside the image.
+# so pacman installs btrfs-progs, iwd, python, openssh, docker, and docker-compose inside the image.
 sudo ./scripts/build-rootfs alioth \
     --ssh-key /path/to/id_ed25519.pub \
     --wifi-psk /path/to/your-network.psk

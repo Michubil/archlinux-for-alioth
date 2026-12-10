@@ -3,7 +3,7 @@
 ## Scope
 
 - Develop only for Redmi K40 (`alioth`) on the x86_64 laptop. Phone connections, NAS-mediated phone work, flashing, reboots and partition changes require an explicitly authorized hardware phase.
-- Run native AArch64 Linux with official Arch Linux ARM userspace. Exclude Android kernels, Android containers, compatibility layers, chroot and proot from the target runtime. Native Linux service containers may use Podman.
+- Run native AArch64 Linux with official Arch Linux ARM userspace. Exclude Android kernels, Android containers, compatibility layers, chroot and proot from the target runtime. Native Linux service containers may use Docker.
 - Use Wi-Fi as the primary network and keep startup and core services independent of NAS. Validate GPU, VPU and DSP separately. Establish media formats and acceleration paths from evidence.
 
 ## Kernel and build
