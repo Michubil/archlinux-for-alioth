@@ -1,0 +1,2 @@
+# Keep QCA6390 (ath11k_pci) Wi-Fi power save disabled for low-latency 24/7 server networking.
+ACTION=="add", SUBSYSTEM=="net", ENV{DEVTYPE}=="wlan", DRIVERS=="ath11k_pci", TEST=="/usr/bin/iw", RUN+="/usr/bin/iw dev $name set power_save off"
