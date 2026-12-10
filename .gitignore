@@ -3,6 +3,7 @@
 
 # Generated kernel worktrees, build artifacts, toolchains, and validation output
 /out/
+/.ccache/
 
 # Python bytecode caches
 __pycache__/

@@ -71,6 +71,9 @@ for tool in git flock make clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy \
     python3 dt-mk-schema dt-validate; do
     command -v "$tool" >/dev/null || die "Required build tool missing: $tool"
 done
+if [[ ${CCACHE:-0} == 1 ]]; then
+    command -v ccache >/dev/null || die "Required build tool missing: ccache"
+fi
 
 upstream=$project/sources/linux
 tag_ref=refs/tags/$KERNEL_TAG
@@ -144,6 +147,9 @@ build() {
     fi
 
     kbuild_make=(make -C "$kernel_source" "O=$kbuild" "ARCH=$ARCH" "LLVM=$LLVM" "-j$jobs")
+    if [[ ${CCACHE:-0} == 1 ]]; then
+        kbuild_make+=("CC=ccache clang" "HOSTCC=ccache clang" "HOSTCXX=ccache clang++")
+    fi
     run "${kbuild_make[@]}" "$KERNEL_DTB"
     run dt-mk-schema -j -o "$state_stage/processed-schema.json" "$kernel_source/Documentation/devicetree/bindings"
     run python3 "$project/scripts/check-kernel-dtb" "$kbuild/arch/arm64/boot/dts/$KERNEL_DTB" \

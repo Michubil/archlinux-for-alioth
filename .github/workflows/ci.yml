@@ -2,13 +2,40 @@ name: Alioth CI
 
 on:
   pull_request:
-    paths-ignore:
-      - '**.md'
+    paths:
+      - 'config/kernel/**'
+      - 'devices/alioth/config/**'
+      - 'devices/alioth/dts/**'
+      - 'devices/alioth/patches/**'
+      - 'devices/alioth/device.conf'
+      - 'devices/alioth/boot.conf'
+      - 'scripts/build-kernel'
+      - 'scripts/check-kernel-dtb'
+      - 'scripts/lib/kernel-build-state'
+      - '.github/workflows/ci.yml'
   push:
     branches: [main]
-    paths-ignore:
-      - '**.md'
+    paths:
+      - 'config/kernel/**'
+      - 'devices/alioth/config/**'
+      - 'devices/alioth/dts/**'
+      - 'devices/alioth/patches/**'
+      - 'devices/alioth/device.conf'
+      - 'devices/alioth/boot.conf'
+      - 'scripts/build-kernel'
+      - 'scripts/check-kernel-dtb'
+      - 'scripts/lib/kernel-build-state'
+      - '.github/workflows/ci.yml'
   workflow_dispatch:
+    inputs:
+      profile:
+        description: Kernel profile to build
+        type: choice
+        default: all
+        options:
+          - all
+          - bringup
+          - production
 
 permissions:
   contents: read
@@ -24,6 +51,7 @@ defaults:
 jobs:
   kernel:
     name: Alioth kernel (${{ matrix.profile }})
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.profile == 'all' || inputs.profile == matrix.profile }}
     runs-on: ubuntu-24.04
     container: archlinux:base-devel
     timeout-minutes: 30
@@ -35,11 +63,53 @@ jobs:
       - name: Install Arch build tools
         run: >-
           pacman -Syu --needed --noconfirm
-          bc clang git kmod lld llvm openssl python swig uv
+          bc ccache clang git kmod lld llvm openssl python swig uv
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Resolve build metadata
+        id: meta
+        run: |
+          source devices/alioth/device.conf
+          clang_ver=$(clang --version | head -n1 | tr -cs 'A-Za-z0-9._-' '-' | sed 's/^-//; s/-$//')
+          printf 'kernel_tag=%s\n' "$KERNEL_TAG" >> "$GITHUB_OUTPUT"
+          printf 'clang_ver=%s\n' "$clang_ver" >> "$GITHUB_OUTPUT"
+          printf 'JOBS=%s\n' "$(nproc)" >> "$GITHUB_ENV"
+
+      - name: Restore Linux Stable bare cache
+        id: linux-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: sources/linux
+          key: linux-stable-${{ steps.meta.outputs.kernel_tag }}-bare-v1
+
+      - name: Fetch the selected Linux Stable tag
+        if: steps.linux-cache.outputs.cache-hit != 'true'
+        run: |
+          tag="${{ steps.meta.outputs.kernel_tag }}"
+          rm -rf sources/linux
+          git init --bare sources/linux
+          git -C sources/linux remote add origin \
+            https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
+          for attempt in 1 2; do
+            if git -C sources/linux fetch --depth 1 origin "refs/tags/${tag}:refs/tags/${tag}"; then
+              break
+            fi
+            if [[ $attempt -eq 2 ]]; then
+              exit 1
+            fi
+            sleep 5
+          done
+          git -C sources/linux rev-parse --verify "refs/tags/${tag}^{commit}"
+
+      - name: Save Linux Stable bare cache
+        if: steps.linux-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: sources/linux
+          key: linux-stable-${{ steps.meta.outputs.kernel_tag }}-bare-v1
 
       - name: Install Devicetree validation tools
         run: |
@@ -47,15 +117,65 @@ jobs:
           uv pip install --python out/toolchain/dtschema/bin/python dtschema==2026.9
           printf '%s\n' "$PWD/out/toolchain/dtschema/bin" >> "$GITHUB_PATH"
 
-      - name: Fetch the selected Linux Stable release
-        run: |
-          source devices/alioth/device.conf
-          git clone --depth 1 --branch "$KERNEL_TAG" \
-            https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git sources/linux
-          printf 'JOBS=%s\n' "$(nproc)" >> "$GITHUB_ENV"
+      - name: Restore ccache
+        id: ccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.profile }}-${{ steps.meta.outputs.kernel_tag }}-${{ steps.meta.outputs.clang_ver }}-${{ hashFiles('config/kernel/**', 'devices/alioth/config/**', 'devices/alioth/patches/**') }}
+          restore-keys: |
+            ccache-${{ matrix.profile }}-${{ steps.meta.outputs.kernel_tag }}-${{ steps.meta.outputs.clang_ver }}-
 
       - name: Build ${{ matrix.profile }} kernel
-        run: ./scripts/build-kernel alioth "${{ matrix.profile }}"
+        id: build
+        env:
+          CCACHE: "1"
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+          CCACHE_BASEDIR: ${{ github.workspace }}
+          CCACHE_NOHASHDIR: "1"
+          CCACHE_COMPILERCHECK: content
+          CCACHE_COMPRESS: "1"
+          CCACHE_MAXSIZE: 2.5G
+          CCACHE_SLOPPINESS: file_macro,time_macros,include_file_mtime,include_file_ctime
+          KBUILD_BUILD_USER: ci
+          KBUILD_BUILD_HOST: github-actions
+        run: |
+          tag="${{ steps.meta.outputs.kernel_tag }}"
+          SOURCE_DATE_EPOCH=$(git -C sources/linux show -s --format=%ct "refs/tags/${tag}^{commit}")
+          export SOURCE_DATE_EPOCH
+          export KBUILD_BUILD_TIMESTAMP="$(date -u -d "@$SOURCE_DATE_EPOCH")"
+          mkdir -p "$CCACHE_DIR"
+          ccache -z
+          ./scripts/build-kernel alioth "${{ matrix.profile }}"
+
+      - name: Save ccache
+        if: ${{ always() && !cancelled() && (steps.build.outcome == 'success' || steps.build.outcome == 'failure') && steps.ccache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.profile }}-${{ steps.meta.outputs.kernel_tag }}-${{ steps.meta.outputs.clang_ver }}-${{ hashFiles('config/kernel/**', 'devices/alioth/config/**', 'devices/alioth/patches/**') }}
+
+      - name: Write build summary
+        if: ${{ always() && !cancelled() && (steps.build.outcome == 'success' || steps.build.outcome == 'failure') }}
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+        run: |
+          source devices/alioth/device.conf
+          out="out/alioth/${KERNEL_TAG}/${{ matrix.profile }}"
+          {
+            printf '### Alioth kernel (`%s` / `%s`)\n\n' "${{ matrix.profile }}" "$KERNEL_TAG"
+            if [[ -f "$out/kbuild/include/config/kernel.release" ]]; then
+              rel=$(< "$out/kbuild/include/config/kernel.release")
+              img_bytes=$(stat -c %s "$out/kbuild/arch/arm64/boot/Image" 2>/dev/null || echo 0)
+              dtb_bytes=$(stat -c %s "$out/kbuild/arch/arm64/boot/dts/$KERNEL_DTB" 2>/dev/null || echo 0)
+              mod_count=$(find "$out/modules" -name '*.ko' 2>/dev/null | wc -l)
+              printf -- '- Release: `%s`\n' "$rel"
+              printf -- '- Image: `%s` bytes | DTB: `%s` bytes | Modules: `%s`\n' "$img_bytes" "$dtb_bytes" "$mod_count"
+            fi
+            printf '\n```text\n'
+            ccache -s || true
+            printf '```\n'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload failure diagnostics
         if: ${{ failure() }}
