@@ -51,14 +51,13 @@ defaults:
 jobs:
   kernel:
     name: Alioth kernel (${{ matrix.profile }})
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.profile == 'all' || inputs.profile == matrix.profile }}
     runs-on: ubuntu-24.04
     container: archlinux:base-devel
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        profile: [bringup, production]
+        profile: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.profile != 'all' && format('["{0}"]', inputs.profile) || '["bringup","production"]') }}
     steps:
       - name: Install Arch build tools
         run: >-
