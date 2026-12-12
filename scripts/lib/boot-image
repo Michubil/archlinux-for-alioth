@@ -1,0 +1,101 @@
+# Each boot entry point provides install_profile with the initramfs root and userspace directory.
+run() {
+    printf '+'
+    printf ' %q' "$@"
+    printf '\n'
+    "$@"
+}
+
+install_busybox() {
+    local root=$1 tools=$2
+    local header_diagnostics=$stage/busybox-readelf.err
+    local program_headers
+    readelf -h "$tools/bin/busybox.static" | grep -E 'Machine:[[:space:]]+AArch64$'
+    if ! program_headers=$(readelf -lW "$tools/bin/busybox.static" 2>"$header_diagnostics") ||
+        [[ -s $header_diagnostics ]]; then
+        cat "$header_diagnostics" >&2
+        die 'Could not read BusyBox ELF program headers'
+    fi
+    rm -- "$header_diagnostics"
+    grep -q '^[[:space:]]*LOAD[[:space:]]' <<< "$program_headers" ||
+        die 'BusyBox has no loadable ELF segments'
+    if grep -q '^[[:space:]]*INTERP[[:space:]]' <<< "$program_headers"; then
+        die 'The BusyBox executable must be statically linked'
+    fi
+    install -d "$root"/{bin,sbin,dev,proc,sys}
+    install -m 0755 "$tools/bin/busybox.static" "$root/bin/busybox"
+}
+
+assemble_boot_image() {
+    local cmdline=$1 tools=$2
+    local start=$SECONDS
+    local root=$stage/rootfs
+    local firmware=$root/lib/firmware
+    local image=$kbuild/arch/arm64/boot/Image
+    local dtb=$kbuild/arch/arm64/boot/dts/$KERNEL_DTB
+    local image_size compatible
+
+    printf 'Device %s, Linux %s (%s), stock reference %s\n' "$device" "$kernel_release" "$profile" "$BOOT_REFERENCE"
+    install_busybox "$root" "$tools"
+    install_profile "$root" "$tools"
+    install_wlan_firmware "$firmware"
+
+    (
+        cd "$kbuild" || exit
+        run "$release_dir/linux/usr/gen_initramfs.sh" -o "$stage/initramfs.cpio" \
+            -d '@0' -u squash -g squash "$root" "$project/initramfs/devices.list"
+    )
+    gzip -n -9 "$stage/initramfs.cpio"
+    install -m0644 "$dtb" "$stage/$device.dtb"
+    pack_kernel_payload "$image" "$stage/$device.dtb" "$stage/Image.gz-dtb"
+    printf '%s\n' "$cmdline" > "$stage/cmdline.txt"
+    run mkbootimg --header_version "$BOOT_HEADER_VERSION" --pagesize "$BOOT_PAGE_SIZE" \
+        --base "$BOOT_BASE" --kernel_offset "$BOOT_KERNEL_OFFSET" \
+        --ramdisk_offset "$BOOT_RAMDISK_OFFSET" \
+        --tags_offset "$BOOT_TAGS_OFFSET" --cmdline "$cmdline" \
+        --kernel "$stage/Image.gz-dtb" --ramdisk "$stage/initramfs.cpio.gz" -o "$stage/boot.img"
+
+    image_size=$(stat -c %s "$stage/boot.img")
+    ((image_size > 0 && image_size <= BOOT_MAX_BYTES && image_size % BOOT_PAGE_SIZE == 0)) ||
+        die "Boot image size or alignment is invalid: $image_size bytes"
+    run unpack_bootimg --boot_img "$stage/boot.img" --out "$stage/unpacked"
+    cmp "$stage/Image.gz-dtb" "$stage/unpacked/kernel"
+    cmp "$stage/initramfs.cpio.gz" "$stage/unpacked/ramdisk"
+    rm -r -- "$stage/unpacked"
+
+    gzip -dc "$stage/initramfs.cpio.gz" | cpio --quiet -it > "$stage/initramfs-files.txt"
+    compatible=$(fdtget "$stage/$device.dtb" / compatible)
+    printf 'DTB compatible: %s\n' "$compatible"
+    printf 'Early kernel modules: none\n'
+    printf 'Firmware staged for built-in WLAN:\n'
+    find "$firmware" -type f -printf '%P\n' | sort
+    (cd "$stage" && stat -c '%n %s bytes' Image.gz-dtb initramfs.cpio.gz boot.img "$device.dtb")
+    printf 'Elapsed %d s\n' "$((SECONDS - start))"
+}
+
+pack_boot_image() {
+    local cmdline=$1
+    local userspace_cache=$project/out/toolchain/alpine-v3.25
+    local tools=$userspace_cache/aarch64/files
+    local tool
+    for tool in mkbootimg unpack_bootimg gzip cpio readelf fdtget; do
+        command -v "$tool" >/dev/null || die "Required build tool missing: $tool"
+    done
+    [[ -f $userspace_cache/.prepare.lock ]] || die 'Run scripts/prepare-initramfs-userspace first'
+    exec 8<"$userspace_cache/.prepare.lock"
+    flock -s 8
+    [[ -s $tools/bin/busybox.static && -s $tools/packages.txt ]] ||
+        die 'Run scripts/prepare-initramfs-userspace first'
+
+    stage=$(mktemp -d "$output/.boot-image.XXXXXX")
+    trap 'rm -rf -- "$stage"' EXIT
+    assemble_boot_image "$cmdline" "$tools" 2>&1 | tee "$stage/build.log"
+    check_kernel_build
+    chmod 0755 "$stage"
+    if [[ -e $output/boot-image ]]; then
+        mv -T --exchange --no-copy -- "$stage" "$output/boot-image"
+    else
+        mv -T -- "$stage" "$output/boot-image"
+    fi
+    printf '%s boot image at %s\n' "$profile" "$output/boot-image/boot.img"
+}

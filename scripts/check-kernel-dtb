@@ -3,6 +3,8 @@ import argparse
 import json
 import subprocess
 import sys
+import tomllib
+from itertools import pairwise
 from pathlib import Path
 
 import libfdt
@@ -41,7 +43,34 @@ def reservations(tree):
         node = tree.next_subnode(node, quiet=quiet)
 
 
-def check(dtb, schema, compatible, required_schemas):
+def check_properties(tree, requirements):
+    with open(requirements, "rb") as stream:
+        nodes = tomllib.load(stream)
+    if not nodes:
+        raise ValueError(f"empty DTB requirements: {requirements}")
+    for path, properties in nodes.items():
+        if not isinstance(properties, dict) or not properties:
+            raise ValueError(f"expected property requirements for {path}")
+        node = tree.path_offset(path, quiet=(libfdt.NOTFOUND,))
+        if node < 0:
+            raise ValueError(f"missing required node {path}")
+        ancestor = node
+        while ancestor > 0:
+            status = tree.getprop(ancestor, "status", quiet=(libfdt.NOTFOUND,))
+            if not isinstance(status, int) and status.as_str() not in {"okay", "ok"}:
+                raise ValueError(f"required node {path} or its parent is disabled")
+            ancestor = tree.parent_offset(ancestor)
+        for name, expected in properties.items():
+            prop = tree.getprop(node, name, quiet=(libfdt.NOTFOUND,))
+            if isinstance(prop, int):
+                raise ValueError(f"missing {path}: {name}")
+            actual = prop.as_str() if isinstance(expected, str) else prop.as_uint32_list()
+            if actual != expected:
+                raise ValueError(f"{path}: {name} expected {expected!r}, found {actual!r}")
+    print(f"Validated properties of {len(nodes)} required board nodes")
+
+
+def check(dtb, schema, compatible, required_schemas, requirements):
     schemas = json.loads(Path(schema).read_text(encoding="utf-8"))
     if not isinstance(schemas, dict):
         raise ValueError("invalid processed schema database")
@@ -49,7 +78,7 @@ def check(dtb, schema, compatible, required_schemas):
     if missing:
         raise ValueError(f"missing required schemas: {', '.join(missing)}")
 
-    result = subprocess.run(["dt-validate", "-m", "-s", schema, dtb],
+    result = subprocess.run(["dt-validate", "-m", "-s", schema, dtb], check=False,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if result.returncode or result.stdout.strip():
         if result.stdout.strip():
@@ -61,8 +90,11 @@ def check(dtb, schema, compatible, required_schemas):
     if model != compatible:
         raise ValueError(f"expected compatible {compatible}, found {model}")
 
+    if requirements:
+        check_properties(tree, requirements)
+
     fixed = sorted(reservations(tree))
-    for first, second in zip(fixed, fixed[1:]):
+    for first, second in pairwise(fixed):
         if first[1] > second[0]:
             raise ValueError(f"overlapping reserved memory: {first[2]} and {second[2]}")
     print(f"Validated {' '.join(model)} with {len(fixed)} fixed memory reservations")
@@ -74,8 +106,9 @@ if __name__ == "__main__":
     parser.add_argument("schema")
     parser.add_argument("compatible", nargs="+")
     parser.add_argument("--require-schema", nargs="+", required=True)
+    parser.add_argument("--requirements", help="TOML table of required DTB properties by node path")
     args = parser.parse_args()
     try:
-        check(args.dtb, args.schema, args.compatible, args.require_schema)
+        check(args.dtb, args.schema, args.compatible, args.require_schema, args.requirements)
     except (OSError, ValueError, libfdt.FdtException) as error:
         sys.exit(f"{args.dtb}: {error}")

@@ -1,0 +1,4 @@
+LABEL=arch-alioth  /            btrfs  subvol=@,noatime,compress=zstd:1          0 0
+LABEL=arch-alioth  /home        btrfs  subvol=@home,noatime,compress=zstd:1      0 0
+LABEL=arch-alioth  /var/log     btrfs  subvol=@var-log,noatime,compress=zstd:1   0 0
+LABEL=arch-alioth  /.snapshots  btrfs  subvol=@snapshots,noatime,compress=zstd:1 0 0

@@ -60,13 +60,12 @@ project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 device_dir=$project/devices/$device
 [[ -f $device_dir/device.conf ]] || die "Unknown device: $device"
 source "$device_dir/device.conf"
+source "$device_dir/boot.conf"
 source "$project/scripts/lib/kernel-build-state"
 [[ ${KERNEL_TAG:-} =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die 'Invalid Linux Stable tag'
 [[ ${KERNEL_DTB:-} =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+\.dtb$ ]] || die 'Invalid arm64 DTB target'
-[[ -n ${KERNEL_DTB_COMPATIBLE[0]:-} ]] || die 'Missing board DTB compatible'
-[[ -n ${KERNEL_DTB_REQUIRED_SCHEMAS[0]:-} ]] || die 'Missing required board DTB schemas'
 
-for tool in git flock make clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy \
+for tool in git flock gzip make clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy \
     llvm-objdump llvm-readelf llvm-strip bc bison flex pkg-config depmod \
     python3 dt-mk-schema dt-validate; do
     command -v "$tool" >/dev/null || die "Required build tool missing: $tool"
@@ -79,6 +78,8 @@ upstream=$project/sources/linux
 tag_ref=refs/tags/$KERNEL_TAG
 kernel_commit=$(git -C "$upstream" rev-parse --verify "$tag_ref^{commit}") ||
     die "Fetch $KERNEL_TAG from official Linux Stable into $upstream"
+[[ $kernel_commit == "$KERNEL_COMMIT" ]] ||
+    die "$KERNEL_TAG resolves to $kernel_commit, expected $KERNEL_COMMIT"
 
 release_dir=$project/out/$device/$KERNEL_TAG
 output=$release_dir/$profile
@@ -101,7 +102,6 @@ build() {
 
     shopt -s nullglob
     patches=("$device_dir"/patches/*.patch)
-    [[ -f $dts_file ]] || die "Missing board source: $dts_file"
 
     source_inputs=$(mktemp "$release_dir/.source-inputs.XXXXXX")
     trap cleanup EXIT
@@ -139,12 +139,7 @@ build() {
     cd "$kernel_source"
     run env KCONFIG_WARN_UNKNOWN_SYMBOLS=1 KCONFIG_WERROR=1 \
         scripts/kconfig/merge_config.sh -n -s -O "$kbuild" "${fragments[@]}"
-    if [[ $profile == bringup && -f $device_dir/boot.conf ]]; then
-        (
-            source "$device_dir/boot.conf"
-            check_bringup_builtins "$KCONFIG_CONFIG"
-        )
-    fi
+    check_boot_builtins "$KCONFIG_CONFIG"
 
     kbuild_make=(make -C "$kernel_source" "O=$kbuild" "ARCH=$ARCH" "LLVM=$LLVM" "-j$jobs")
     if [[ ${CCACHE:-0} == 1 ]]; then
@@ -152,11 +147,14 @@ build() {
     fi
     run "${kbuild_make[@]}" "$KERNEL_DTB"
     run dt-mk-schema -j -o "$state_stage/processed-schema.json" "$kernel_source/Documentation/devicetree/bindings"
-    run python3 "$project/scripts/check-kernel-dtb" "$kbuild/arch/arm64/boot/dts/$KERNEL_DTB" \
+    local dtb=$kbuild/arch/arm64/boot/dts/$KERNEL_DTB
+    run python3 "$project/scripts/check-kernel-dtb" "$dtb" \
         "$state_stage/processed-schema.json" "${KERNEL_DTB_COMPATIBLE[@]}" \
+        --requirements "$device_dir/$KERNEL_DTB_REQUIREMENTS" \
         --require-schema "${KERNEL_DTB_REQUIRED_SCHEMAS[@]}"
     mv -T -- "$state_stage/processed-schema.json" "$output/processed-schema.json"
     run "${kbuild_make[@]}" Image modules
+    pack_kernel_payload "$kbuild/arch/arm64/boot/Image" "$dtb" "$state_stage/Image.gz-dtb"
     kernel_release=$(< "$kbuild/include/config/kernel.release")
     module_stage=$(mktemp -d "$output/.modules.XXXXXX")
     run "${kbuild_make[@]}" "INSTALL_MOD_PATH=$module_stage" modules_install

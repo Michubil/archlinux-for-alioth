@@ -7,14 +7,36 @@ kernel_config_fragments() {
     fi
 }
 
-check_bringup_builtins() {
+check_boot_builtins() {
     local config=$1
     local symbol
+    local -a required
+    case "$profile" in
+        bringup) required=("${BOOT_BRINGUP_BUILTINS[@]}") ;;
+        production) required=("${BOOT_PRODUCTION_BUILTINS[@]}") ;;
+        *) die "Unknown kernel profile: $profile" ;;
+    esac
     for symbol in ARM64 BLK_DEV_INITRD RD_GZIP DEVTMPFS PROC_FS SYSFS TMPFS UNIX98_PTYS INET \
-        USB_GADGET USB_CONFIGFS USB_CONFIGFS_NCM USB_CONFIGFS_ACM U_SERIAL_CONSOLE CONFIGFS_FS \
-        FW_LOADER "${BOOT_REQUIRED_BUILTINS[@]}"; do
-        grep -qx "CONFIG_$symbol=y" "$config" || die "Required built-in CONFIG_$symbol=y is missing"
+        USB_GADGET USB_CONFIGFS USB_CONFIGFS_NCM CONFIGFS_FS FW_LOADER \
+        "${BOOT_REQUIRED_BUILTINS[@]}" "${required[@]}"; do
+        grep -Fqx "CONFIG_$symbol=y" "$config" || die "$profile requires CONFIG_$symbol=y"
     done
+}
+
+pack_kernel_payload() {
+    local image=$1 dtb=$2 payload=$3
+    local window=$((BOOT_RAMDISK_OFFSET - BOOT_KERNEL_OFFSET))
+    local raw_size gzip_size payload_size
+    raw_size=$(stat -c %s "$image")
+    gzip -n -9 -c "$image" > "$payload"
+    gzip_size=$(stat -c %s "$payload")
+    cat "$dtb" >> "$payload"
+    payload_size=$(stat -c %s "$payload")
+    printf 'Kernel bytes: raw=%s, gzip=%s, gzip+dtb=%s, ramdisk gap=%s\n' \
+        "$raw_size" "$gzip_size" "$payload_size" "$window"
+    printf 'Appended DTB starts at byte %s of the kernel payload\n' "$gzip_size"
+    ((raw_size <= window && payload_size <= window)) ||
+        die "Kernel (raw=$raw_size, gz+dtb=$payload_size) exceeds ramdisk gap ($window bytes)"
 }
 
 kernel_file_state() {
@@ -30,7 +52,8 @@ kernel_inputs_state() (
     commit=$(git -C "$project/sources/linux" rev-parse --verify "refs/tags/$KERNEL_TAG^{commit}") || exit
     printf 'device=%s\0profile=%s\0tag=%s\0commit=%s\0' "$device" "$profile" "$KERNEL_TAG" "$commit" || exit
     kernel_file_state "$project/scripts/build-kernel" "$project/scripts/check-kernel-dtb" \
-        "$project/scripts/lib/kernel-build-state" "$device_dir/device.conf" "${fragments[@]}" \
+        "$project/scripts/lib/kernel-build-state" "$device_dir/device.conf" "$device_dir/boot.conf" \
+        "$device_dir/$KERNEL_DTB_REQUIREMENTS" "${fragments[@]}" \
         "$device_dir"/patches/*.patch "$device_dir/dts/${dts_name%.dtb}.dts"
 )
 

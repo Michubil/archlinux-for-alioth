@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
-# Build a native AArch64 Arch Linux ARM Btrfs rootfs image for Alioth.
+# Build a native AArch64 Arch Linux ARM Btrfs rootfs image.
 # Requires root privileges (sudo) for loop mount, btrfs subvolumes, and root ownership.
 #
 # Usage:
 #   sudo scripts/build-rootfs DEVICE [--ssh-key PUBKEY] [--wifi-psk FILE]
-#       [--tarball PATH] [--size-mib 4096] [--hostname NAME] [--no-chroot]
+#       [--tarball PATH] [--size-mib 4096] [--hostname NAME]
 set -euo pipefail
 export LC_ALL=C
 
-die() { printf '%s\n' "$*" >&2; exit 1; }
+project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+# shellcheck source=scripts/lib/image-inputs
+source "$project/scripts/lib/image-inputs"
 
 usage() {
-    die "Usage: ${0##*/} DEVICE [--ssh-key PUBKEY] [--wifi-psk FILE] [--tarball PATH] [--size-mib N] [--hostname NAME] [--no-chroot]"
+    die "Usage: ${0##*/} DEVICE [--ssh-key PUBKEY] [--wifi-psk FILE] [--tarball PATH] [--size-mib N] [--hostname NAME]"
 }
 
 [[ $# -ge 1 && $1 =~ ^[a-z0-9][a-z0-9-]*$ ]] || usage
@@ -23,7 +25,6 @@ wifi_psk=""
 tarball=""
 size_mib=4096
 hostname="arch-$device"
-run_chroot=1
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -32,7 +33,6 @@ while [[ $# -gt 0 ]]; do
         --tarball) tarball=${2:-}; shift ;;
         --size-mib) size_mib=${2:-}; shift ;;
         --hostname) hostname=${2:-}; shift ;;
-        --no-chroot) run_chroot=0 ;;
         *) usage ;;
     esac
     shift
@@ -41,16 +41,12 @@ done
 [[ $EUID -eq 0 ]] || die 'Run as root (e.g. via sudo) to create Btrfs subvolumes and preserve ownership'
 [[ $size_mib =~ ^[1-9][0-9]*$ && $size_mib -ge 2048 ]] || die '--size-mib must be an integer >= 2048'
 
-project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
-device_dir=$project/devices/$device
-[[ -f $device_dir/device.conf && -f $device_dir/boot.conf ]] || die "No device configuration for $device"
-source "$device_dir/device.conf"
-source "$device_dir/boot.conf"
-source "$project/scripts/lib/kernel-build-state"
-
-for tool in bsdtar mkfs.btrfs btrfs losetup mount umount truncate curl md5sum; do
+for tool in bsdtar mkfs.btrfs btrfs losetup mount umount truncate curl md5sum flock systemctl chroot; do
     command -v "$tool" >/dev/null || die "Required host tool missing: $tool"
 done
+
+grep -qx enabled /proc/sys/fs/binfmt_misc/qemu-aarch64 ||
+    die 'Enable qemu-aarch64 with qemu-user-static-binfmt to install the target packages'
 
 if [[ -n $ssh_key ]]; then
     [[ -f $ssh_key ]] || die "Missing SSH public key: $ssh_key"
@@ -61,41 +57,35 @@ if [[ -n $wifi_psk ]]; then
     [[ -f $wifi_psk ]] || die "Missing iwd PSK profile: $wifi_psk"
 fi
 
-release_dir=$project/out/$device/$KERNEL_TAG
-profile=production
-output=$release_dir/$profile
-kbuild=$output/kbuild
-state=$output/kernel-build.state
-stock=$project/sources/reference/firmware/stock
-regdb=${REGDB_DIR:-/usr/lib/firmware}
-
-[[ -s $state ]] || die "Run scripts/build-kernel $device production first"
-kernel_build_state | cmp -s -- "$state" - ||
-    die "Production kernel inputs or artifacts changed; re-run scripts/build-kernel $device production"
-kernel_release=$(< "$kbuild/include/config/kernel.release")
-mod_src=$output/modules/lib/modules/$kernel_release
-[[ -s $mod_src/modules.dep.bin ]] || die "Missing production modules for $kernel_release"
+prepare_image_build "$device" production
+source "$device_dir/rootfs.conf"
 
 alarm_cache=$project/out/toolchain/archlinuxarm
+alarm_mirror=${ALARM_MIRROR_URL:-https://fl.us.mirror.archlinuxarm.org/os}
 if [[ -z $tarball ]]; then
     mkdir -p "$alarm_cache"
     tarball=$alarm_cache/ArchLinuxARM-aarch64-latest.tar.gz
+    # All kernel releases share this download cache.
+    exec 8>"$alarm_cache/.download.lock"
+    flock 8
     if [[ ! -s $tarball ]]; then
-        printf 'Downloading official ArchLinuxARM-aarch64-latest.tar.gz...\n'
-        curl -fSL -o "$tarball.part" http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz
-        curl -fSL -o "$tarball.md5" http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz.md5
+        printf 'Downloading official ArchLinuxARM-aarch64-latest.tar.gz from %s...\n' "$alarm_mirror"
+        curl -fSL -o "$tarball.part" "$alarm_mirror/ArchLinuxARM-aarch64-latest.tar.gz"
+        curl -fSL -o "$tarball.md5" "$alarm_mirror/ArchLinuxARM-aarch64-latest.tar.gz.md5"
         (cd "$alarm_cache" && sed 's/ArchLinuxARM-aarch64-latest.tar.gz/ArchLinuxARM-aarch64-latest.tar.gz.part/' "$tarball.md5" | md5sum -c -)
         mv -f -- "$tarball.part" "$tarball"
     fi
+    exec 8>&-
 fi
 [[ -s $tarball ]] || die "Missing Arch Linux ARM tarball: $tarball"
 
 rootfs_dir=$output/rootfs
 mkdir -p "$rootfs_dir"
-img=$rootfs_dir/archlinux-$device-btrfs.img.part
 final_img=$rootfs_dir/archlinux-$device-btrfs.img
-mnt=$(mktemp -d "$rootfs_dir/.mnt.XXXXXX")
-top_mnt=$(mktemp -d "$rootfs_dir/.top.XXXXXX")
+stage=$(mktemp -d "$rootfs_dir/.rootfs.XXXXXX")
+img=$stage/archlinux-$device-btrfs.img
+mnt=$stage/root
+top_mnt=$stage/top
 loop=""
 
 cleanup() {
@@ -105,14 +95,17 @@ cleanup() {
     done
     [[ -n $loop ]] && losetup -d "$loop" 2>/dev/null
     rmdir "$mnt" "$top_mnt" 2>/dev/null
-    rm -f "$img"
+    rm -f -- "$img"
+    rmdir "$stage"
 }
 trap cleanup EXIT
 
-truncate -s "${size_mib}M" "$img"
-# Match Alioth UFS 4096-byte logical blocks.
-mkfs.btrfs -q -f -s 4096 -L "arch-$device" "$img"
-loop=$(losetup --find --show "$img")
+mkdir "$mnt" "$top_mnt"
+# The published image can contain a Wi-Fi PSK and other host credentials.
+(umask 077 && truncate -s "${size_mib}M" "$img")
+mkfs.btrfs -q -s "$ROOTFS_SECTOR_SIZE" -L "arch-$device" \
+    --data single --metadata dup --features no-holes,free-space-tree,block-group-tree "$img"
+loop=$(losetup --find --show --sector-size "$ROOTFS_SECTOR_SIZE" "$img")
 mount -t btrfs "$loop" "$top_mnt"
 btrfs subvolume create "$top_mnt/@" >/dev/null
 btrfs subvolume create "$top_mnt/@home" >/dev/null
@@ -134,43 +127,42 @@ if [[ -f $mnt/etc/pacman.conf ]] && ! grep -q '^IgnorePkg.*linux-aarch64' "$mnt/
     sed -i 's/^#IgnorePkg[[:space:]]*=.*/IgnorePkg = linux-aarch64 linux-aarch64-headers/' "$mnt/etc/pacman.conf"
 fi
 
+printf 'Installing required server packages inside AArch64 chroot...\n'
+# Replace any absolute symlink in the tarball before writing the build host's DNS.
+cp -L --remove-destination /etc/resolv.conf "$mnt/etc/resolv.conf"
+mount --bind /dev "$mnt/dev"
+mount --bind /dev/pts "$mnt/dev/pts"
+mount -t proc proc "$mnt/proc"
+mount -t sysfs sysfs "$mnt/sys"
+mount -t tmpfs tmpfs "$mnt/run"
+# Keep the release lock in the builder, outside package hooks and their daemons.
+chroot "$mnt" /bin/bash -euo pipefail -c '
+    pacman-key --init
+    pacman-key --populate archlinuxarm
+    pacman -Syu --noconfirm --needed btrfs-progs iwd iw python openssh docker docker-compose
+    pacman -Scc --noconfirm
+' 9<&-
+umount "$mnt/run" "$mnt/sys" "$mnt/proc" "$mnt/dev/pts" "$mnt/dev"
+ln -sfnT ../run/systemd/resolve/stub-resolv.conf "$mnt/etc/resolv.conf"
+
 # Install production kernel modules and stock/device firmware.
-install -d "$mnt/usr/lib/modules/$kernel_release" "$mnt/usr/lib/firmware/$BOOT_WLAN_TARGET"
-cp -a "$mod_src/." "$mnt/usr/lib/modules/$kernel_release/"
-while read -r src dst; do
-    install -Dm0644 "$stock/$BOOT_WLAN_SOURCE/$src" "$mnt/usr/lib/firmware/$BOOT_WLAN_TARGET/$dst"
-done < "$device_dir/$BOOT_WLAN_MANIFEST"
-install -m0644 "$regdb/regulatory.db" "$regdb/regulatory.db.p7s" "$mnt/usr/lib/firmware/"
-if [[ -f $device_dir/firmware/k11a-acceleration.files ]]; then
-    while read -r src dst; do
-        install -Dm0644 "$stock/$src" "$mnt/usr/lib/firmware/$dst"
-    done < "$device_dir/firmware/k11a-acceleration.files"
-fi
+install -d "$mnt/usr/lib/modules/$kernel_release"
+cp -a "$output/modules/lib/modules/$kernel_release/." "$mnt/usr/lib/modules/$kernel_release/"
+install_wlan_firmware "$mnt/usr/lib/firmware"
+install_firmware_manifest "$ROOTFS_ACCELERATOR_MANIFEST" "$stock" "$mnt/usr/lib/firmware"
 
 # Apply portable server overlay, then device-specific overlay and tools.
-if [[ -d $project/rootfs/server ]]; then
-    (cd "$project/rootfs/server" && find . -type f -print0) | while IFS= read -r -d '' f; do
-        f=${f#./}
-        install -Dm0644 "$project/rootfs/server/$f" "$mnt/$f"
+for overlay in "$project/rootfs/server" "$device_dir/overlay"; do
+    find "$overlay" -type f -print0 | while IFS= read -r -d '' file; do
+        install -Dm0644 "$file" "$mnt/${file#"$overlay/"}"
     done
-fi
-if [[ -d $device_dir/overlay ]]; then
-    (cd "$device_dir/overlay" && find . -type f -print0) | while IFS= read -r -d '' f; do
-        f=${f#./}
-        install -Dm0644 "$device_dir/overlay/$f" "$mnt/$f"
-    done
-fi
-if [[ -d $device_dir/tools ]]; then
-    install -d -m0755 "$mnt/usr/lib/$device"
-    for tool in "$device_dir"/tools/*; do
-        [[ -f $tool ]] || continue
-        install -m0755 "$tool" "$mnt/usr/lib/$device/${tool##*/}"
-    done
-fi
+done
+for tool in "$device_dir"/tools/*; do
+    [[ -d $tool ]] && continue
+    install -Dm0755 "$tool" "$mnt/usr/lib/$device/${tool##*/}"
+done
 
 printf '%s\n' "$hostname" > "$mnt/etc/hostname"
-mkdir -p "$mnt/var/lib"
-: > "$mnt/var/lib/$device-firstboot-pending"
 
 if [[ -n $ssh_key ]]; then
     install -d -m0700 "$mnt/root/.ssh"
@@ -185,43 +177,21 @@ fi
 
 # Enable systemd services directly via symlinks.
 mkdir -p "$mnt/etc/systemd/system/multi-user.target.wants" \
-    "$mnt/etc/systemd/system/sysinit.target.wants" \
-    "$mnt/etc/systemd/system/sockets.target.wants"
+    "$mnt/etc/systemd/system/sysinit.target.wants"
 for unit in systemd-networkd.service systemd-resolved.service iwd.service sshd.service docker.service; do
     ln -sfn "/usr/lib/systemd/system/$unit" "$mnt/etc/systemd/system/multi-user.target.wants/$unit"
 done
 ln -sfn "/usr/lib/systemd/system/systemd-timesyncd.service" "$mnt/etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service"
-ln -sfn "/etc/systemd/system/$device-firstboot.service" "$mnt/etc/systemd/system/sysinit.target.wants/$device-firstboot.service"
-ln -sfn "/etc/systemd/system/$device-mark-slot.service" "$mnt/etc/systemd/system/multi-user.target.wants/$device-mark-slot.service"
-ln -sfn "/etc/systemd/system/$device-usb-ncm.service" "$mnt/etc/systemd/system/multi-user.target.wants/$device-usb-ncm.service"
-
-if [[ $run_chroot -eq 1 ]]; then
-    if [[ -e /proc/sys/fs/binfmt_misc/qemu-aarch64 || -x /usr/bin/qemu-aarch64-static ]]; then
-        printf 'Installing required server packages inside AArch64 chroot...\n'
-        cp -L /etc/resolv.conf "$mnt/etc/resolv.conf"
-        mount --bind /dev "$mnt/dev"
-        mount --bind /dev/pts "$mnt/dev/pts"
-        mount -t proc proc "$mnt/proc"
-        mount -t sysfs sysfs "$mnt/sys"
-        mount -t tmpfs tmpfs "$mnt/run"
-        chroot "$mnt" /bin/bash -euo pipefail -c '
-            pacman-key --init
-            pacman-key --populate archlinuxarm
-            pacman -Syu --noconfirm --needed btrfs-progs iwd iw python openssh docker docker-compose
-            pacman -Scc --noconfirm
-        '
-        umount "$mnt/run" "$mnt/sys" "$mnt/proc" "$mnt/dev/pts" "$mnt/dev"
-    else
-        printf 'Note: qemu-aarch64 binfmt not active; skipping in-chroot package installation (install btrfs-progs, iwd, iw, python, openssh, docker, docker-compose manually or install qemu-user-static-binfmt).\n' >&2
-    fi
-fi
+systemctl --root="$mnt" --no-reload enable "${ROOTFS_SERVICES[@]}"
 
 sync
 umount "$mnt/.snapshots" "$mnt/var/log" "$mnt/home" "$mnt"
 losetup -d "$loop"
 loop=""
-mv -f -- "$img" "$final_img"
 rmdir "$mnt" "$top_mnt"
+check_kernel_build
+mv -fT -- "$img" "$final_img"
+rmdir "$stage"
 trap - EXIT
 
 printf 'Arch Linux ARM Btrfs rootfs image ready: %s\n' "$final_img"

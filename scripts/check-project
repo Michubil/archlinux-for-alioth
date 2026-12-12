@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Run from the repository root. No kernel checkout or firmware blobs are needed.
+set -euo pipefail
+
+die() { printf '%s\n' "$*" >&2; exit 1; }
+
+[[ $# == 1 && $1 =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "Usage: ${0##*/} DEVICE"
+device_dir=devices/$1
+source "$device_dir/device.conf"
+source "$device_dir/boot.conf"
+source "$device_dir/rootfs.conf"
+
+[[ $DEVICE_STATUS =~ ^(active|maintenance|eol)$ ]] || die "Invalid DEVICE_STATUS: $DEVICE_STATUS"
+[[ $KERNEL_TAG =~ ^v([0-9]+\.[0-9]+)(\.[0-9]+)?$ ]] || die "Invalid KERNEL_TAG: $KERNEL_TAG"
+[[ $KERNEL_SERIES == "${BASH_REMATCH[1]}.y" ]] || die "$KERNEL_TAG is outside $KERNEL_SERIES"
+[[ $KERNEL_COMMIT =~ ^[0-9a-f]{40}$ ]] || die "Expected a full Linux Stable commit ID"
+[[ -n ${KERNEL_DTB_COMPATIBLE[0]:-} && -n ${KERNEL_DTB_REQUIRED_SCHEMAS[0]:-} ]] ||
+    die "Missing board compatible or required DTB schemas"
+[[ -s $device_dir/$KERNEL_DTB_REQUIREMENTS ]] || die "Missing DTB requirements"
+[[ -n ${BOOT_REQUIRED_BUILTINS[0]:-} && -n ${BOOT_BRINGUP_BUILTINS[0]:-} &&
+    -n ${BOOT_PRODUCTION_BUILTINS[0]:-} ]] || die "Missing boot requirements"
+[[ $BOOT_HEADER_VERSION == 0 ]] || die "Unsupported boot header version"
+((BOOT_PAGE_SIZE > 0 && BOOT_MAX_BYTES > 0 && BOOT_RAMDISK_OFFSET > BOOT_KERNEL_OFFSET)) ||
+    die "Invalid boot image dimensions"
+
+# A second value can override the expected option during boot.
+require_boot_arg() {
+    local cmdline=$1 expected=$2 arg
+    local -a args matches=()
+    read -r -a args <<< "$cmdline"
+    for arg in "${args[@]}"; do
+        if [[ $arg == "${expected%%=*}="* ]]; then
+            matches+=("$arg")
+        fi
+    done
+    [[ ${#matches[@]} == 1 && ${matches[0]} == "$expected" ]] ||
+        die "Expected exactly one $expected in $cmdline"
+}
+
+require_boot_arg "$BOOT_CMDLINE" rdinit=/sbin/bringup-init
+require_boot_arg "$BOOT_PRODUCTION_CMDLINE" rdinit=/init
+require_boot_arg "$BOOT_PRODUCTION_CMDLINE" console=ttynull
+[[ $BOOT_ROOT_PARTLABEL =~ ^[[:alnum:]_.-]+$ ]] || die "Invalid root partition label"
+require_boot_arg "$BOOT_PRODUCTION_CMDLINE" "$1.root=PARTLABEL=$BOOT_ROOT_PARTLABEL"
+require_boot_arg "$BOOT_PRODUCTION_CMDLINE" "$1.rootsubvol=@"
+[[ $ROOTFS_SECTOR_SIZE == 4096 ]] || die "Expected 4096-byte Btrfs sectors for the 4 KiB image layout"
+
+# BusyBox sh and the production USB service read the same settings.
+sh -n "$device_dir/$BOOT_USB_CONFIG"
+# shellcheck source=/dev/null
+source "$device_dir/$BOOT_USB_CONFIG"
+[[ -n $USB_UDC && -n $USB_PRODUCT && -n $USB_NCM_HOST_MAC && -n $USB_NCM_DEV_MAC &&
+   $USB_NCM_HOST_MAC != "$USB_NCM_DEV_MAC" ]] || die "Invalid USB gadget settings"
+grep -Fqx "Address=$USB_NCM_ADDRESS" "$device_dir"/overlay/etc/systemd/network/*.network ||
+    die "USB debug address differs between the initramfs and production network configuration"
+
+for input in initramfs/devices.list initramfs/bringup/{inittab,bringup-init,ram-setup,usb-debug,usb-console} \
+    initramfs/production/init; do
+    [[ -s $input ]] || die "Missing initramfs input: $input"
+done
+python3 scripts/check-image-inputs "$device_dir" "$BOOT_WLAN_MANIFEST" "$BOOT_WLAN_TARGET" \
+    "$ROOTFS_ACCELERATOR_MANIFEST" --wlan-source "$BOOT_WLAN_SOURCE"
+
+actionlint .github/workflows/*.yml
+python_files=()
+shell_files=()
+for file in scripts/* "$device_dir"/tools/* initramfs/*/*; do
+    [[ -f $file ]] || continue
+    [[ $file == */inittab ]] && continue
+    [[ $file != scripts/* || -x $file ]] || die "Missing executable bit: $file"
+    case $(head -n1 "$file") in
+        '#!/usr/bin/env bash'|'#!/bin/bash') bash -n "$file" ;;
+        '#!/bin/sh') sh -n "$file" ;;
+        '#!/usr/bin/env python3')
+            python_files+=("$file")
+            continue
+            ;;
+        *) die "Unsupported script interpreter in $file" ;;
+    esac
+    shell_files+=("$file")
+done
+
+ruff check --isolated --no-cache --target-version py311 \
+    --select E4,E7,E9,F,I,B,UP,PLE,RET,RUF "${python_files[@]}"
+
+# Analyze sourced libraries with the variables supplied by each entry point.
+for file in scripts/lib/* "$device_dir"/*.conf; do
+    bash -n "$file"
+done
+shellcheck -x -a -P "$device_dir" --severity=info "${shell_files[@]}"
+
+# Resolve ExecStart and ExecStop against the same paths used in the image.
+unit_root=$(mktemp -d)
+trap 'rm -rf -- "$unit_root"' EXIT
+unit_dir=$device_dir/overlay/etc/systemd/system
+units=("$unit_dir"/*.service)
+marker=$(sed -n 's/^ConditionPathExists=//p' "$unit_dir/$1-firstboot.service")
+[[ $marker == /var/lib/* && -f $device_dir/overlay$marker ]] ||
+    die "Missing first-boot marker in the device overlay: $marker"
+install -Dm644 -t "$unit_root/usr/lib/systemd/system" /usr/lib/systemd/system/*.target
+install -Dm644 -t "$unit_root/etc/systemd/system" "${units[@]}"
+for tool in "$device_dir"/tools/*; do
+    [[ -f $tool ]] || continue
+    install -Dm755 "$tool" "$unit_root/usr/lib/$1/${tool##*/}"
+done
+systemctl --root="$unit_root" --no-reload --quiet enable "${ROOTFS_SERVICES[@]}"
+systemd-analyze verify --root="$unit_root" --man=no --generators=no --recursive-errors=no \
+    "${units[@]##*/}"

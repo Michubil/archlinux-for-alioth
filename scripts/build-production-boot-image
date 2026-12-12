@@ -1,126 +1,24 @@
 #!/usr/bin/env bash
-# Pack the production AOSP v0 boot.img with minimal Btrfs switch_root initramfs
-# and built-in K11A WLAN firmware.
-#
-# Usage: scripts/build-production-boot-image DEVICE
 set -euo pipefail
 export LC_ALL=C
 
-die() { printf '%s\n' "$*" >&2; exit 1; }
-
-run() {
-    printf '+'
-    printf ' %q' "$@"
-    printf '\n'
-    "$@"
-}
+project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+# shellcheck source=scripts/lib/image-inputs
+source "$project/scripts/lib/image-inputs"
+# shellcheck source=scripts/lib/boot-image
+source "$project/scripts/lib/boot-image"
 
 [[ $# -eq 1 && $1 =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "Usage: ${0##*/} DEVICE"
-device=$1
-project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
-device_dir=$project/devices/$device
-[[ -f $device_dir/device.conf && -f $device_dir/boot.conf ]] || die "No boot configuration for $device"
-source "$device_dir/device.conf"
-source "$device_dir/boot.conf"
-source "$project/scripts/lib/kernel-build-state"
 
-for tool in mkbootimg unpack_bootimg gzip cpio flock readelf fdtget; do
-    command -v "$tool" >/dev/null || die "Required build tool missing: $tool"
-done
-
-release_dir=$project/out/$device/$KERNEL_TAG
-profile=production
-output=$release_dir/$profile
-kbuild=$output/kbuild
-source_tree=$release_dir/linux
-image=$kbuild/arch/arm64/boot/Image
-dtb=$kbuild/arch/arm64/boot/dts/$KERNEL_DTB
-userspace_cache=$project/out/toolchain/alpine-v3.25
-tools=$userspace_cache/aarch64/files
-runtime=$project/initramfs/production
-stock=$project/sources/reference/firmware/stock
-regdb=${REGDB_DIR:-/usr/lib/firmware}
-
-[[ -d $output ]] || die "Run scripts/build-kernel $device production first"
-exec 9>"$release_dir/.build.lock"
-flock 9
-state=$output/kernel-build.state
-[[ -s $state ]] || die "No completed kernel build for $device $profile"
-kernel_build_state | cmp -s -- "$state" - ||
-    die "Kernel inputs or artifacts changed; run scripts/build-kernel $device $profile"
-kernel_release=$(< "$kbuild/include/config/kernel.release")
-[[ -f $userspace_cache/.prepare.lock ]] || die 'Run scripts/prepare-bringup-userspace first'
-exec 8<"$userspace_cache/.prepare.lock"
-flock -s 8
-[[ -s $tools/bin/busybox.static ]] || die 'Run scripts/prepare-bringup-userspace first'
-[[ $BOOT_HEADER_VERSION == 0 && $BOOT_KERNEL_LAYOUT == gzip-appended-dtb ]] ||
-    die "Unsupported boot layout for $device"
-[[ -n ${BOOT_PRODUCTION_CMDLINE:-} ]] || die "Missing BOOT_PRODUCTION_CMDLINE in $device_dir/boot.conf"
-
-stage=$(mktemp -d "$output/.boot-image.XXXXXX")
-trap 'rm -rf -- "$stage"' EXIT
-
-build() {
-    local start=$SECONDS
-    local root=$stage/rootfs
-    local firmware=$root/lib/firmware
-    local name target kernel_gzip_size image_size
-
-    printf 'Device %s, Linux %s (production), stock reference %s\n' "$device" "$kernel_release" "$BOOT_REFERENCE"
-    readelf -h "$tools/bin/busybox.static" | grep -E 'Machine:[[:space:]]+AArch64$'
-
-    install -d "$root"/{bin,sbin,dev,proc,sys,newroot}
-    install -m 0755 "$tools/bin/busybox.static" "$root/bin/busybox"
-    install -m 0755 "$runtime/init" "$root/init"
+install_profile() {
+    local root=$1 name
+    install -d "$root/newroot" "$root/etc"
+    printf '%s\n' "$device" > "$root/etc/device"
+    install -m 0755 "$project/initramfs/production/init" "$root/init"
     for name in sh mount umount mkdir cat grep sleep switch_root reboot; do
         ln -s busybox "$root/bin/$name"
     done
-
-    # Built-in ath11k_pci loads WLAN firmware early; stage K11A files in initramfs.
-    while read -r name target; do
-        install -Dm0644 "$stock/$BOOT_WLAN_SOURCE/$name" "$firmware/$BOOT_WLAN_TARGET/$target"
-    done < "$device_dir/$BOOT_WLAN_MANIFEST"
-    install -m0644 "$regdb/regulatory.db" "$regdb/regulatory.db.p7s" "$firmware/"
-
-    (
-        cd "$kbuild"
-        run "$source_tree/usr/gen_initramfs.sh" -o "$stage/initramfs.cpio" \
-            -d '@0' -u squash -g squash "$root" "$project/initramfs/bringup/devices.list"
-    )
-    gzip -n -9 "$stage/initramfs.cpio"
-    install -m0644 "$dtb" "$stage/$device.dtb"
-    gzip -n -9 -c "$image" > "$stage/Image.gz-dtb"
-    kernel_gzip_size=$(stat -c %s "$stage/Image.gz-dtb")
-    cat "$stage/$device.dtb" >> "$stage/Image.gz-dtb"
-    printf '%s\n' "$BOOT_PRODUCTION_CMDLINE" > "$stage/cmdline.txt"
-
-    run mkbootimg --header_version "$BOOT_HEADER_VERSION" --pagesize "$BOOT_PAGE_SIZE" \
-        --base "$BOOT_BASE" --kernel_offset "$BOOT_KERNEL_OFFSET" \
-        --ramdisk_offset "$BOOT_RAMDISK_OFFSET" \
-        --tags_offset "$BOOT_TAGS_OFFSET" --cmdline "$BOOT_PRODUCTION_CMDLINE" \
-        --kernel "$stage/Image.gz-dtb" --ramdisk "$stage/initramfs.cpio.gz" -o "$stage/boot.img"
-
-    image_size=$(stat -c %s "$stage/boot.img")
-    ((image_size > 0 && image_size <= BOOT_MAX_BYTES && image_size % BOOT_PAGE_SIZE == 0)) ||
-        die "Boot image size or alignment is invalid: $image_size bytes"
-    run unpack_bootimg --boot_img "$stage/boot.img" --out "$stage/unpacked"
-    cmp "$stage/Image.gz-dtb" "$stage/unpacked/kernel"
-    cmp "$stage/initramfs.cpio.gz" "$stage/unpacked/ramdisk"
-    rm -r -- "$stage/unpacked"
-
-    gzip -dc "$stage/initramfs.cpio.gz" | cpio --quiet -it > "$stage/initramfs-files.txt"
-    printf 'DTB compatible: %s\n' "$(fdtget "$stage/$device.dtb" / compatible)"
-    printf 'Appended DTB starts at byte %s of the kernel payload\n' "$kernel_gzip_size"
-    (cd "$stage" && stat -c '%n %s bytes' Image.gz-dtb initramfs.cpio.gz boot.img "$device.dtb")
-    printf 'Elapsed %d s\n' "$((SECONDS - start))"
 }
 
-build 2>&1 | tee "$stage/build.log"
-kernel_build_state | cmp -s -- "$state" - || die "Kernel inputs or artifacts changed during packing"
-chmod 0755 "$stage"
-if [[ -e $output/boot-image ]]; then
-    mv -T --exchange --no-copy -- "$stage" "$output/boot-image"
-else
-    mv -T -- "$stage" "$output/boot-image"
-fi
-printf 'Production boot image at %s\n' "$output/boot-image/boot.img"
+prepare_image_build "$1" production
+pack_boot_image "$BOOT_PRODUCTION_CMDLINE"

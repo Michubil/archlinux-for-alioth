@@ -6,17 +6,11 @@
 # Usage: alioth-usb-ncm {start|stop}
 set -euo pipefail
 
-if [[ -r /etc/default/alioth-usb-ncm ]]; then
-    # shellcheck disable=SC1091
-    source /etc/default/alioth-usb-ncm
-fi
+# shellcheck source=/dev/null
+source /etc/default/alioth-usb-ncm
 
 GADGET=/sys/kernel/config/usb_gadget/alioth-ncm
 NCM=$GADGET/functions/ncm.usb0
-UDC=${USB_UDC:-a600000.usb}
-HOST_MAC=${USB_NCM_HOST_MAC:-02:4b:34:30:00:01}
-DEV_MAC=${USB_NCM_DEV_MAC:-02:4b:34:30:00:02}
-PRODUCT=${USB_PRODUCT:-Redmi K40 Linux}
 SERIAL=${USB_SERIAL:-alioth-ncm}
 WAIT_SECS=${USB_UDC_WAIT_SECS:-15}
 
@@ -36,8 +30,8 @@ teardown() {
 }
 
 start_gadget() {
-    if [[ -f $GADGET/UDC && $(cat "$GADGET/UDC") == "$UDC" ]]; then
-        log "already bound to $UDC"
+    if [[ -f $GADGET/UDC && $(cat "$GADGET/UDC") == "$USB_UDC" ]]; then
+        log "already bound to $USB_UDC"
         return 0
     fi
 
@@ -46,9 +40,9 @@ start_gadget() {
     fi
 
     local tries=0
-    while [[ ! -d /sys/kernel/config/usb_gadget || ! -e /sys/class/udc/$UDC ]]; do
+    while [[ ! -d /sys/kernel/config/usb_gadget || ! -e /sys/class/udc/$USB_UDC ]]; do
         if ((tries >= WAIT_SECS)); then
-            log "timed out after ${WAIT_SECS}s waiting for ConfigFS or $UDC"
+            log "timed out after ${WAIT_SECS}s waiting for ConfigFS or $USB_UDC"
             return 1
         fi
         sleep 1
@@ -65,18 +59,18 @@ start_gadget() {
     printf '0x02\n' > "$GADGET/bDeviceSubClass"
     printf '0x01\n' > "$GADGET/bDeviceProtocol"
     printf 'Linux\n' > "$GADGET/strings/0x409/manufacturer"
-    printf '%s\n' "$PRODUCT" > "$GADGET/strings/0x409/product"
+    printf '%s\n' "$USB_PRODUCT" > "$GADGET/strings/0x409/product"
     printf '%s\n' "$SERIAL" > "$GADGET/strings/0x409/serialnumber"
     printf 'ncm\n' > "$GADGET/configs/c.1/strings/0x409/configuration"
 
-    printf '%s\n' "$HOST_MAC" > "$NCM/host_addr"
-    printf '%s\n' "$DEV_MAC" > "$NCM/dev_addr"
+    printf '%s\n' "$USB_NCM_HOST_MAC" > "$NCM/host_addr"
+    printf '%s\n' "$USB_NCM_DEV_MAC" > "$NCM/dev_addr"
     printf 'debug%%d\n' > "$NCM/ifname"
     ln -s "$NCM" "$GADGET/configs/c.1/ncm.usb0"
 
-    printf '%s\n' "$UDC" > "$GADGET/UDC"
+    printf '%s\n' "$USB_UDC" > "$GADGET/UDC"
     trap - ERR
-    log "bound NCM gadget to $UDC (host=$HOST_MAC dev=$DEV_MAC)"
+    log "bound NCM gadget to $USB_UDC (host=$USB_NCM_HOST_MAC dev=$USB_NCM_DEV_MAC)"
 }
 
 case "${1:-}" in

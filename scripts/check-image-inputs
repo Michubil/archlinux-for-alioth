@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Check tracked image inputs without downloading firmware or mounting a rootfs."""
+
+import argparse
+import configparser
+import re
+import sys
+from pathlib import Path
+
+
+def relative_path(value):
+    return all(part not in {"", ".", ".."} for part in value.split("/"))
+
+
+def check_manifest(path, prefix, destinations):
+    # Bash read uses LF records and splits the two paths on spaces or tabs.
+    lines = path.read_bytes().decode("utf-8").splitlines(keepends=True)
+    if not lines:
+        raise ValueError(f"{path}: empty firmware manifest")
+    for number, line in enumerate(lines, 1):
+        fields = re.fullmatch(r"[ \t]*(\S+)[ \t]+(\S+)[ \t]*\n", line)
+        if not fields or not all(relative_path(field) for field in fields.groups()):
+            raise ValueError(f"{path}:{number}: expected two relative firmware paths and an LF newline")
+        target = prefix / fields[2]
+        if target in destinations:
+            raise ValueError(f"{path}:{number}: duplicate firmware destination {target}")
+        destinations.add(target)
+
+
+def check_server(device_dir):
+    etc = Path("rootfs/server/etc")
+    board_etc = device_dir / "overlay/etc"
+    for path in (etc / "iwd/main.conf", *etc.glob("systemd/network/*.network"),
+                 *etc.glob("systemd/timesyncd.conf.d/*.conf"),
+                 *board_etc.glob("systemd/network/*.network"),
+                 *board_etc.glob("systemd/system.conf.d/*.conf")):
+        # systemd allows repeated sections and keys.
+        config = configparser.ConfigParser(strict=False, interpolation=None, delimiters=("=",))
+        config.read_string(path.read_text(encoding="utf-8"), source=str(path))
+        if not config.sections():
+            raise ValueError(f"{path}: missing configuration sections")
+
+    fstab = board_etc / "fstab"
+    subvolumes = {"/": "@", "/home": "@home", "/var/log": "@var-log", "/.snapshots": "@snapshots"}
+    mounts = set()
+    for number, line in enumerate(fstab.read_text(encoding="utf-8").splitlines(), 1):
+        fields = line.partition("#")[0].split()
+        if not fields:
+            continue
+        if len(fields) not in {4, 5, 6} or fields[1] in mounts:
+            raise ValueError(f"{fstab}:{number}: invalid or duplicate mount entry")
+        source, mount, filesystem, options = fields[:4]
+        mounts.add(mount)
+        if mount in subvolumes:
+            expected = f"subvol={subvolumes[mount]}"
+            selected = [option for option in options.split(",") if option.startswith(("subvol=", "subvolid="))]
+            if source != f"LABEL=arch-{device_dir.name}" or filesystem != "btrfs" or selected != [expected]:
+                raise ValueError(f"{fstab}:{number}: {mount} must use {expected} on the production Btrfs image")
+    if missing := subvolumes.keys() - mounts:
+        raise ValueError(f"{fstab}: missing mounts: {', '.join(sorted(missing))}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("device_dir", type=Path)
+    parser.add_argument("wlan_manifest")
+    parser.add_argument("wlan_target")
+    parser.add_argument("accelerator_manifest")
+    parser.add_argument("--wlan-source")
+    args = parser.parse_args()
+    try:
+        paths = (args.wlan_manifest, args.wlan_source, args.wlan_target, args.accelerator_manifest)
+        if not all(relative_path(path) for path in paths if path is not None):
+            raise ValueError("Firmware paths must be relative")
+        targets = {Path("regulatory.db"), Path("regulatory.db.p7s")}
+        check_manifest(args.device_dir / args.wlan_manifest, Path(args.wlan_target), targets)
+        check_manifest(args.device_dir / args.accelerator_manifest, Path(), targets)
+        check_server(args.device_dir)
+    except (OSError, ValueError, configparser.Error) as error:
+        sys.exit(str(error))

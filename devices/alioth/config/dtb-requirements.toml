@@ -1,0 +1,26 @@
+# Access to these GPIOs hung the handset during TLMM probe.
+["/soc@0/pinctrl@f100000"]
+gpio-reserved-ranges = [28, 4, 40, 4]
+
+["/reserved-memory/ramoops@b0000000"]
+compatible = "ramoops"
+reg = [0, 0xb0000000, 0, 0x00100000]
+
+# Firmware carveouts for Adreno ZAP, Venus, ADSP and CDSP.
+["/reserved-memory/memory@8681a000"]
+reg = [0, 0x8681a000, 0, 0x2000]
+
+["/reserved-memory/memory@86e00000"]
+reg = [0, 0x86e00000, 0, 0x00500000]
+
+["/reserved-memory/memory@8bb00000"]
+reg = [0, 0x8bb00000, 0, 0x02500000]
+
+["/reserved-memory/memory@87800000"]
+reg = [0, 0x87800000, 0, 0x01400000]
+
+["/soc@0/usb@a6f8800/usb@a600000"]
+dr_mode = "peripheral"
+
+["/opp-table-cpu7/opp-3187200000"]
+opp-hz = [0, 3187200000]

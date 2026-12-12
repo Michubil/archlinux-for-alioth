@@ -1,7 +1,5 @@
 #!/bin/sh
-# Production initramfs PID 1 for Redmi K40 (alioth).
-# Uses custom alioth.root= so ABL's appended root= / init=/init never override
-# the target root filesystem or systemd (/sbin/init).
+# Use the device's own root arguments because ABL appends its own root= and init=.
 PATH=/sbin:/bin
 export PATH
 
@@ -12,26 +10,30 @@ mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
 mkdir -p /newroot
 
 log() {
-    printf '<6>alioth-init: %s\n' "$1" > /dev/kmsg
-    printf 'alioth-init: %s\n' "$1"
+    printf '<6>%s-init: %s\n' "$device" "$1" > /dev/kmsg
+    printf '%s-init: %s\n' "$device" "$1"
 }
 
 fail() {
-    printf '<3>alioth-init: %s\n' "$1" > /dev/kmsg
-    printf 'alioth-init: ERROR: %s\n' "$1"
+    printf '<3>%s-init: %s\n' "$device" "$1" > /dev/kmsg
+    printf '%s-init: ERROR: %s\n' "$device" "$1"
     cat /proc/partitions
-    if [ "$rescue" = 1 ]; then
-        exec /bin/sh
+    if [ "$rescue" = 1 ] && read -r consoles < /sys/class/tty/console/active; then
+        case "${consoles##* }" in
+            ''|ttynull*) log 'rescue shell requires an interactive console' ;;
+            *) exec /bin/sh ;;
+        esac
     fi
     log 'rebooting in 15s for A/B slot recovery'
     sleep 15
     reboot -f
+    exit 1
 }
 
 by_partlabel() {
     for u in /sys/class/block/*/uevent; do
         [ -f "$u" ] || continue
-        if grep -qx "PARTNAME=$1" "$u"; then
+        if grep -Fqx "PARTNAME=$1" "$u"; then
             d=${u%/uevent}
             printf '/dev/%s\n' "${d##*/}"
             return 0
@@ -40,54 +42,42 @@ by_partlabel() {
     return 1
 }
 
-rootarg=""
-alioth_root=""
-rootsubvol="@"
-rootfstype="btrfs"
+device=initramfs
+root_label=""
+rootsubvol=""
 rescue=0
 
-for arg in $(cat /proc/cmdline); do
+read -r device < /etc/device && [ -n "$device" ] || fail 'missing device name'
+read -r cmdline < /proc/cmdline
+set -f
+for arg in $cmdline; do
     case "$arg" in
-        alioth.root=*) alioth_root=${arg#alioth.root=} ;;
-        alioth.rootsubvol=*) rootsubvol=${arg#alioth.rootsubvol=} ;;
-        alioth.rootfstype=*) rootfstype=${arg#alioth.rootfstype=} ;;
-        alioth.rescue=1) rescue=1 ;;
-        root=*) rootarg=${arg#root=} ;;
+        "$device.root=PARTLABEL="*) root_label=${arg#*PARTLABEL=} ;;
+        "$device.rootsubvol="*) rootsubvol=${arg#*=} ;;
+        "$device.rescue=1") rescue=1 ;;
     esac
 done
-[ -n "$alioth_root" ] && rootarg=$alioth_root
-[ -n "$rootarg" ] || fail 'no root specified (set alioth.root=PARTLABEL=...)'
+set +f
+[ -n "$root_label" ] || fail "missing $device.root=PARTLABEL=..."
+[ -n "$rootsubvol" ] || fail "missing $device.rootsubvol"
 
 rootdev=""
 tries=0
-while [ "$tries" -lt 60 ]; do
-    case "$rootarg" in
-        PARTLABEL=*)
-            rootdev=$(by_partlabel "${rootarg#PARTLABEL=}") && break
-            ;;
-        /dev/*)
-            [ -b "$rootarg" ] && rootdev=$rootarg && break
-            ;;
-        *)
-            fail "unsupported root specification: $rootarg"
-            ;;
-    esac
+while [ "$tries" -lt 30 ]; do
+    rootdev=$(by_partlabel "$root_label") && [ -b "$rootdev" ] && break
     tries=$((tries + 1))
-    sleep 0.5
+    sleep 1
 done
-[ -b "$rootdev" ] || fail "root device $rootarg did not appear within 30s"
+[ -b "$rootdev" ] || fail "PARTLABEL=$root_label did not appear within 30s"
 
-if [ "$rootfstype" = btrfs ]; then
-    mount_opts="rw,noatime,subvol=$rootsubvol,compress=zstd:1"
-else
-    mount_opts="rw,noatime"
-fi
-
-log "mounting $rootdev ($rootfstype, $mount_opts)"
-mount -t "$rootfstype" -o "$mount_opts" "$rootdev" /newroot ||
-    fail "failed to mount $rootdev as $rootfstype"
+mount_opts="rw,noatime,subvol=$rootsubvol,compress=zstd:1"
+log "mounting $rootdev (btrfs, $mount_opts)"
+mount -t btrfs -o "$mount_opts" "$rootdev" /newroot ||
+    fail "failed to mount $rootdev as btrfs"
 
 [ -x /newroot/sbin/init ] || fail '/newroot/sbin/init not found or not executable'
 
+mkdir -p /newroot/dev
+mount --move /dev /newroot/dev
 umount /proc /sys
 exec switch_root /newroot /sbin/init

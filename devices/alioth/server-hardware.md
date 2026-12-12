@@ -15,19 +15,11 @@ The voltage windows accommodate the upstream selector steps.
 
 ### Firmware input
 
-The [K11A manifest](firmware/qca6390-k11a.files) maps the China `OS1.0.3.0.TKHCNXM` `bd_k11a.elf` to ath11k's `board.bin` alongside `amss20.bin` (`amss.bin`) and `m3.bin`. Verified on the target unit: ath11k loads `WLAN.HST.1.0.1.r1-01134-QCAHSTSWPL_SILICONZ-1.586138.2.619465.3` and registers `wlan0` (with an all-zero MAC until userspace provisions the device MAC). Because upstream `linux-firmware` `board-2.bin` matches generic `bus=pci,qmi-chip-id=0,qmi-board-id=255` ahead of `board.bin`, keep the K11A `board.bin` unshadowed or generate a matching `Xiaomi_Redmi_K40` API 2 entry for production. QCA6390 hw2.0 uses the distro `regulatory.db` and `regulatory.db.p7s` through cfg80211. [Firmware provenance](research/vendor.md#firmware-provenance)
+Both boot packers and the rootfs builder read the China `OS1.0.3.0.TKHCNXM` extracts directly from `sources/reference/firmware/stock/modem-reference/image/qca6390/`. The [K11A manifest](firmware/qca6390-k11a.files) maps `bd_k11a.elf` to `board.bin`, `amss20.bin` to `amss.bin` and retains `m3.bin`. The builders also read `regulatory.db` and `regulatory.db.p7s` from `REGDB_DIR`, which defaults to `/usr/lib/firmware`. [Firmware provenance](research/vendor.md#firmware-provenance)
 
-```sh
-source_dir="$PWD/sources/reference/firmware/stock/modem-reference/image/qca6390"
-firmware_dir="$PWD/out/alioth/firmware/ath11k/QCA6390/hw2.0"
-(
-    set -e
-    install -d "$firmware_dir"
-    while read -r source_file firmware_file; do
-        install -m 0644 "$source_dir/$source_file" "$firmware_dir/$firmware_file"
-    done < devices/alioth/firmware/qca6390-k11a.files
-)
-```
+On the first mainline boot, ath11k loaded `WLAN.HST.1.0.1.r1-01134-QCAHSTSWPL_SILICONZ-1.586138.2.619465.3` and registered `wlan0` with an all-zero MAC. The upstream `linux-firmware` file `board-2.bin` matches generic `bus=pci,qmi-chip-id=0,qmi-board-id=255` ahead of `board.bin`. Keep the K11A `board.bin` unshadowed or generate a matching `Xiaomi_Redmi_K40` API 2 entry.
+
+The [production first-boot script](tools/alioth-firstboot) attempts to read `/wlan_mac.bin` from read-only `PARTLABEL=persist` (`/dev/sda22` on this handset) and write `/etc/systemd/network/10-alioth-wlan.link`. The kernel config disables power saving by default (`# CONFIG_CFG80211_DEFAULT_PS is not set`) and iwd sets `PowerSaveDisable=*`. Verify both the live MAC and power-save state on production hardware.
 
 ## Power Supply interfaces
 
@@ -44,5 +36,5 @@ SM8250 TSENS provides CPU cooling maps. Three PMIC die sensors and five populate
 
 ## Remaining verification
 
-- Provision a persistent MAC address for `wlan0` and test 5 GHz 802.11ax association, reconnect and ASPM under load.
-- Verify sustained thermal behavior, adapter removal/restore, clean shutdown, watchdog reset and Ramoops retention before unattended server use.
+- Verify 5 GHz 802.11ax association, reconnect and ASPM under load using the factory MAC provisioned from `persist/wlan_mac.bin`.
+- Verify `dr_mode = "peripheral"` VBUS attach, sustained thermal behavior, adapter removal/restore, clean shutdown, watchdog reset and Ramoops retention before unattended server use.

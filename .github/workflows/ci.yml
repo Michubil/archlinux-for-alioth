@@ -2,30 +2,8 @@ name: Alioth CI
 
 on:
   pull_request:
-    paths:
-      - 'config/kernel/**'
-      - 'devices/alioth/config/**'
-      - 'devices/alioth/dts/**'
-      - 'devices/alioth/patches/**'
-      - 'devices/alioth/device.conf'
-      - 'devices/alioth/boot.conf'
-      - 'scripts/build-kernel'
-      - 'scripts/check-kernel-dtb'
-      - 'scripts/lib/kernel-build-state'
-      - '.github/workflows/ci.yml'
   push:
     branches: [main]
-    paths:
-      - 'config/kernel/**'
-      - 'devices/alioth/config/**'
-      - 'devices/alioth/dts/**'
-      - 'devices/alioth/patches/**'
-      - 'devices/alioth/device.conf'
-      - 'devices/alioth/boot.conf'
-      - 'scripts/build-kernel'
-      - 'scripts/check-kernel-dtb'
-      - 'scripts/lib/kernel-build-state'
-      - '.github/workflows/ci.yml'
   workflow_dispatch:
 
 permissions:
@@ -40,20 +18,63 @@ defaults:
     shell: bash
 
 jobs:
+  checks:
+    name: Alioth static checks
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    timeout-minutes: 10
+    outputs:
+      kernel: ${{ steps.scope.outputs.kernel }}
+    steps:
+      - name: Install static analysis tools
+        run: pacman -Syu --needed --noconfirm actionlint git python ruff shellcheck systemd
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Select kernel builds
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Compare the PR merge tree or the complete push. Missing history requires a build.
+          kernel=true
+          if [[ $GITHUB_EVENT_NAME != workflow_dispatch && -n $BASE_SHA ]] &&
+            git -c safe.directory="$PWD" diff --quiet "$BASE_SHA" HEAD -- \
+              config/kernel ':(glob)devices/alioth/config/*.config' \
+              devices/alioth/config/dtb-requirements.toml devices/alioth/dts devices/alioth/patches \
+              devices/alioth/device.conf devices/alioth/boot.conf scripts/build-kernel \
+              scripts/check-kernel-dtb scripts/lib/kernel-build-state .github/workflows/ci.yml; then
+            kernel=false
+          fi
+          printf 'kernel=%s\n' "$kernel" >> "$GITHUB_OUTPUT"
+          printf 'Kernel builds requested: %s\n' "$kernel" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check scripts, workflow, image inputs and systemd units
+        run: ./scripts/check-project alioth
+
   kernel:
     name: Alioth kernel (${{ matrix.profile }})
+    needs: checks
+    if: needs.checks.outputs.kernel == 'true'
     runs-on: ubuntu-24.04
     container: archlinux:base-devel
     timeout-minutes: 30
+    env:
+      CCACHE_MAXSIZE: 2.5G
+      KBUILD_EXTRA_WARN: e
     strategy:
       fail-fast: false
       matrix:
         profile: [bringup, production]
     steps:
       - name: Install Arch build tools
-        run: >-
-          pacman -Syu --needed --noconfirm
-          bc ccache clang git kmod lld llvm openssl python swig uv
+        run: |
+          pacman -Syu --needed --noconfirm \
+            bc ccache clang git gzip kmod lld llvm openssl python swig uv \
+            2>&1 | tee "$RUNNER_TEMP/arch-tools.log"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,6 +86,8 @@ jobs:
           source devices/alioth/device.conf
           clang_ver=$(clang --version | head -n1 | tr -cs 'A-Za-z0-9._-' '-' | sed 's/^-//; s/-$//')
           printf 'kernel_tag=%s\n' "$KERNEL_TAG" >> "$GITHUB_OUTPUT"
+          printf 'kernel_commit=%s\n' "$KERNEL_COMMIT" >> "$GITHUB_OUTPUT"
+          pacman -Q clang lld llvm python uv ccache > "$RUNNER_TEMP/toolchain.log"
           printf 'clang_ver=%s\n' "$clang_ver" >> "$GITHUB_OUTPUT"
           printf 'JOBS=%s\n' "$(nproc)" >> "$GITHUB_ENV"
 
@@ -73,38 +96,46 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: sources/linux
-          key: linux-stable-${{ steps.meta.outputs.kernel_tag }}-bare-v1
+          key: linux-stable-${{ steps.meta.outputs.kernel_tag }}-${{ steps.meta.outputs.kernel_commit }}-bare-v2
 
-      - name: Fetch the selected Linux Stable tag
-        if: steps.linux-cache.outputs.cache-hit != 'true'
+      - name: Fetch and verify the pinned Linux Stable commit
+        env:
+          CACHE_HIT: ${{ steps.linux-cache.outputs.cache-hit }}
+          TAG: ${{ steps.meta.outputs.kernel_tag }}
+          EXPECTED_COMMIT: ${{ steps.meta.outputs.kernel_commit }}
         run: |
-          tag="${{ steps.meta.outputs.kernel_tag }}"
-          rm -rf sources/linux
-          git init --bare sources/linux
-          git -C sources/linux remote add origin \
-            https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
-          for attempt in 1 2; do
-            if git -C sources/linux fetch --depth 1 origin "refs/tags/${tag}:refs/tags/${tag}"; then
-              break
-            fi
-            if [[ $attempt -eq 2 ]]; then
-              exit 1
-            fi
-            sleep 5
-          done
-          git -C sources/linux rev-parse --verify "refs/tags/${tag}^{commit}"
+          ref="refs/tags/$TAG"
+          if [[ $CACHE_HIT != true ]]; then
+            git init --bare sources/linux
+            git -C sources/linux remote add origin \
+              https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
+            for attempt in 1 2; do
+              if git -C sources/linux fetch --depth 1 origin "$ref:$ref" 2>&1 | tee -a "$RUNNER_TEMP/source.log"; then
+                break
+              fi
+              if [[ $attempt == 2 ]]; then
+                exit 1
+              fi
+              sleep 5
+            done
+          fi
+          actual=$(git -C sources/linux rev-parse --verify "$ref^{commit}")
+          printf '%s: expected %s, resolved %s\n' "$TAG" "$EXPECTED_COMMIT" "$actual" | tee -a "$RUNNER_TEMP/source.log"
+          [[ $actual == "$EXPECTED_COMMIT" ]]
 
       - name: Save Linux Stable bare cache
-        if: steps.linux-cache.outputs.cache-hit != 'true'
+        if: matrix.profile == 'production' && steps.linux-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: sources/linux
-          key: linux-stable-${{ steps.meta.outputs.kernel_tag }}-bare-v1
+          key: ${{ steps.linux-cache.outputs.cache-primary-key }}
 
       - name: Install Devicetree validation tools
         run: |
           uv venv --python /usr/bin/python3 out/toolchain/dtschema
-          uv pip install --python out/toolchain/dtschema/bin/python dtschema==2026.9
+          uv pip install --python out/toolchain/dtschema/bin/python dtschema==2026.9 \
+            2>&1 | tee "$RUNNER_TEMP/dtschema.log"
           printf '%s\n' "$PWD/out/toolchain/dtschema/bin" >> "$GITHUB_PATH"
 
       - name: Restore ccache
@@ -112,37 +143,56 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-${{ matrix.profile }}-${{ steps.meta.outputs.kernel_tag }}-${{ steps.meta.outputs.clang_ver }}-${{ hashFiles('config/kernel/**', 'devices/alioth/config/**', 'devices/alioth/patches/**') }}
+          key: ccache-v2-W${{ env.KBUILD_EXTRA_WARN }}-${{ matrix.profile }}-${{ steps.meta.outputs.kernel_commit }}-${{ steps.meta.outputs.clang_ver }}-${{ hashFiles('config/kernel/**', 'devices/alioth/config/*.config', 'devices/alioth/patches/**') }}
           restore-keys: |
-            ccache-${{ matrix.profile }}-${{ steps.meta.outputs.kernel_tag }}-${{ steps.meta.outputs.clang_ver }}-
+            ccache-v2-W${{ env.KBUILD_EXTRA_WARN }}-${{ matrix.profile }}-${{ steps.meta.outputs.kernel_commit }}-${{ steps.meta.outputs.clang_ver }}-
 
       - name: Build ${{ matrix.profile }} kernel
-        id: build
         env:
+          PROFILE: ${{ matrix.profile }}
+          KERNEL_COMMIT: ${{ steps.meta.outputs.kernel_commit }}
           CCACHE: "1"
-          CCACHE_DIR: ${{ github.workspace }}/.ccache
-          CCACHE_BASEDIR: ${{ github.workspace }}
-          CCACHE_NOHASHDIR: "1"
           CCACHE_COMPILERCHECK: content
           CCACHE_COMPRESS: "1"
-          CCACHE_MAXSIZE: 2.5G
-          CCACHE_SLOPPINESS: file_macro,time_macros,include_file_mtime,include_file_ctime
           KBUILD_BUILD_USER: ci
           KBUILD_BUILD_HOST: github-actions
         run: |
-          tag="${{ steps.meta.outputs.kernel_tag }}"
-          SOURCE_DATE_EPOCH=$(git -C sources/linux show -s --format=%ct "refs/tags/${tag}^{commit}")
-          export SOURCE_DATE_EPOCH
-          export KBUILD_BUILD_TIMESTAMP="$(date -u -d "@$SOURCE_DATE_EPOCH")"
+          export CCACHE_DIR="$PWD/.ccache" CCACHE_BASEDIR="$PWD"
+          SOURCE_DATE_EPOCH=$(git -C sources/linux show -s --format=%ct "$KERNEL_COMMIT")
+          KBUILD_BUILD_TIMESTAMP=$(date -u -d "@$SOURCE_DATE_EPOCH")
+          export SOURCE_DATE_EPOCH KBUILD_BUILD_TIMESTAMP
           mkdir -p "$CCACHE_DIR"
-          ./scripts/build-kernel alioth "${{ matrix.profile }}"
+          ccache --zero-stats
+          ./scripts/build-kernel alioth "$PROFILE" 2>&1 | tee "$RUNNER_TEMP/kernel.log"
+
+      - name: Summarize build and compiler cache
+        if: ${{ !cancelled() }}
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          {
+            printf '### Alioth %s\n\n```text\n' "$PROFILE"
+            if [[ -f $RUNNER_TEMP/toolchain.log ]]; then
+              cat "$RUNNER_TEMP/toolchain.log"
+            fi
+            if [[ -f $RUNNER_TEMP/source.log ]]; then
+              tail -n1 "$RUNNER_TEMP/source.log"
+            fi
+            if [[ -f $RUNNER_TEMP/kernel.log ]]; then
+              grep -E '^(Validated |Kernel bytes:|Kernel release |Elapsed )' "$RUNNER_TEMP/kernel.log" || true
+            fi
+            if [[ -d .ccache ]]; then
+              CCACHE_DIR="$PWD/.ccache" ccache --show-stats | tee "$RUNNER_TEMP/ccache.log"
+            fi
+            printf '```\n'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Save ccache
-        if: ${{ always() && !cancelled() && (steps.build.outcome == 'success' || steps.build.outcome == 'failure') && steps.ccache.outputs.cache-hit != 'true' }}
+        if: ${{ success() && steps.ccache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-${{ matrix.profile }}-${{ steps.meta.outputs.kernel_tag }}-${{ steps.meta.outputs.clang_ver }}-${{ hashFiles('config/kernel/**', 'devices/alioth/config/**', 'devices/alioth/patches/**') }}
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
 
       - name: Upload failure diagnostics
         if: ${{ failure() }}
@@ -150,7 +200,32 @@ jobs:
         with:
           name: alioth-${{ matrix.profile }}-diagnostics
           path: |
+            ${{ runner.temp }}/arch-tools.log
+            ${{ runner.temp }}/toolchain.log
+            ${{ runner.temp }}/source.log
+            ${{ runner.temp }}/dtschema.log
+            ${{ runner.temp }}/ccache.log
+            ${{ runner.temp }}/kernel.log
             out/alioth/*/${{ matrix.profile }}/build.log
             out/alioth/*/${{ matrix.profile }}/kbuild/.config
           include-hidden-files: true
           if-no-files-found: ignore
+
+  quality:
+    name: Alioth quality gate
+    needs: [checks, kernel]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require all selected checks
+        env:
+          STATIC_RESULT: ${{ needs.checks.result }}
+          BUILD_KERNEL: ${{ needs.checks.outputs.kernel }}
+          KERNEL_RESULT: ${{ needs.kernel.result }}
+        run: |
+          printf 'Static checks %s, kernel requested %s, kernel result %s\n' \
+            "$STATIC_RESULT" "$BUILD_KERNEL" "$KERNEL_RESULT"
+          case "$STATIC_RESULT:$BUILD_KERNEL:$KERNEL_RESULT" in
+            success:true:success|success:false:skipped) exit 0 ;;
+            *) exit 1 ;;
+          esac

@@ -9,22 +9,11 @@
 | ADSP | PAS ID 1, SMEM GLINK/RPMsg and FastRPC. Firmware uses 37 MiB at `0x8bb00000`, with a separate 8 MiB reusable heap. |
 | CDSP | PAS ID 18, SMEM GLINK/RPMsg and FastRPC. Firmware uses 20 MiB at `0x87800000`. |
 
-Load the headless GPU with `options msm separate_gpu_kms=1` in modprobe configuration or the [kernel argument](config/acceleration.cmdline). MSM otherwise binds the GPU as a display component. Keep stock speed bins and upstream OPPs. ADSP and CDSP boot automatically when their PAS driver probes and must announce FastRPC over GLINK. CDSP supports unsigned process domains. ADSP requires the appropriate signed domain. [Hardware mapping](research/hardware.md#p1-accelerators-and-media-interfaces)
+Production loads MSM as a module. The [modprobe configuration](overlay/etc/modprobe.d/alioth-msm.conf) sets `separate_gpu_kms=1` for headless rendering. Apply the same option when loading `msm` in a RAM environment to keep the GPU independent of display components. Keep stock speed bins and upstream OPPs. ADSP and CDSP boot automatically when their PAS driver probes and must announce FastRPC over GLINK. CDSP supports unsigned process domains. ADSP requires the appropriate signed domain. [Hardware mapping](research/hardware.md#p1-accelerators-and-media-interfaces)
 
 ## Firmware staging
 
-The K11A manifest selects stock SQE, GMU and intact ZAP ELF, plus the signed Venus, ADSP and CDSP MDT images and their load segments. The renamed `a650_zap.mbn` remains the original ELF. Keep each MDT with its listed segments and install the resulting files under `/lib/firmware` where the modules first probe. PAS acceptance depends on the installed firmware. [Manifest](firmware/k11a-acceleration.files) · [Provenance](research/vendor.md#firmware-provenance)
-
-```sh
-stock="$PWD/sources/reference/firmware/stock"
-firmware="$PWD/out/alioth/firmware"
-(
-    set -e
-    while read -r source_file firmware_file; do
-        install -Dm0644 "$stock/$source_file" "$firmware/$firmware_file"
-    done < devices/alioth/firmware/k11a-acceleration.files
-)
-```
+The [rootfs builder](../../scripts/build-rootfs) copies files from `sources/reference/firmware/stock/` to `/usr/lib/firmware/` in the production image using the [K11A manifest](firmware/k11a-acceleration.files). It installs SQE, GMU and the original ZAP ELF renamed to `a650_zap.mbn`. Keep each signed Venus, ADSP and CDSP MDT image with all its listed load segments. A RAM environment for accelerator checks needs the same files when the modules first probe. [Firmware provenance](research/vendor.md#firmware-provenance)
 
 ## 4K HEVC, HDR and DMA-BUF
 

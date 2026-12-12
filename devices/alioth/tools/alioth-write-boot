@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Write an AOSP boot image directly to boot_a or boot_b with read-back SHA-256
-# verification (works on native Linux or rooted Android without Fastboot).
+# Write and verify an AOSP image on the inactive Alioth boot partition.
 # Adapted from steamosforalioth's alioth-write-boot.
 #
 # Usage: alioth-write-boot <boot.img> --slot <_a|_b> [--yes]
@@ -36,30 +35,23 @@ esac
 magic=$(head -c 8 "$IMG")
 [[ $magic == "ANDROID!" ]] || die "$IMG does not start with 'ANDROID!'"
 
-size=$(stat -c %s "$IMG")
+size=$(stat -Lc %s "$IMG")
 ((size > 0 && size <= PART_SIZE)) || die "Image size $size is outside (0, $PART_SIZE]"
 
-if [[ -n ${ALIOTH_BOOT_DEV_DIR:-} ]]; then
-    devdir=$ALIOTH_BOOT_DEV_DIR
-elif [[ -d /dev/disk/by-partlabel ]]; then
-    devdir=/dev/disk/by-partlabel
-elif [[ -d /dev/block/by-name ]]; then
-    devdir=/dev/block/by-name
-else
-    die "Neither /dev/disk/by-partlabel nor /dev/block/by-name exists"
-fi
+exec 9>/run/alioth-gpt.lock
+flock 9
+active_slot=$(/usr/lib/alioth/alioth-mark-slot-successful --print-active)
+[[ $active_slot == _a || $active_slot == _b ]] || die "Invalid active slot suffix"
+[[ $SLOT != "$active_slot" ]] || die "Refusing to flash the active slot (boot$active_slot)"
 
-dev="$devdir/boot$SLOT"
+dev="/dev/disk/by-partlabel/boot$SLOT"
 [[ -b $dev ]] || die "$dev is not a block device"
 real=$(readlink -f "$dev")
-
-if command -v lsblk >/dev/null 2>&1; then
-    label=$(lsblk -no PARTLABEL "$real" 2>/dev/null | head -n 1 | tr -d ' ')
-    [[ $label == "boot$SLOT" ]] || die "$dev -> $real has PARTLABEL '$label', expected boot$SLOT"
-fi
+label=$(lsblk -dnro PARTLABEL "$real")
+[[ $label == "boot$SLOT" ]] || die "$dev -> $real has PARTLABEL '$label', expected boot$SLOT"
 
 part_bytes=$(blockdev --getsize64 "$real")
-((size <= part_bytes)) || die "Image $size bytes exceeds $real ($part_bytes bytes)"
+((part_bytes == PART_SIZE)) || die "Unexpected partition size for $real ($part_bytes bytes)"
 
 want=$(sha256sum "$IMG" | cut -d' ' -f1)
 log "$IMG ($size bytes, sha256 ${want:0:12}) -> $real (boot$SLOT, $part_bytes bytes)"

@@ -1,0 +1,49 @@
+# Image builders set project and call prepare_image_build before reading kernel outputs.
+die() {
+    printf '%s\n' "$*" >&2
+    exit 1
+}
+
+check_kernel_build() {
+    [[ -s $state ]] || die "No completed kernel build for $device $profile. Run scripts/build-kernel $device $profile."
+    kernel_build_state | cmp -s -- "$state" - ||
+        die "Kernel inputs or artifacts changed after the completed build. Run scripts/build-kernel $device $profile."
+}
+
+prepare_image_build() {
+    device=$1
+    profile=$2
+    device_dir=$project/devices/$device
+    [[ -f $device_dir/device.conf && -f $device_dir/boot.conf ]] || die "No boot configuration for $device"
+    source "$device_dir/device.conf"
+    source "$device_dir/boot.conf"
+    source "$project/scripts/lib/kernel-build-state"
+
+    release_dir=$project/out/$device/$KERNEL_TAG
+    output=$release_dir/$profile
+    kbuild=$output/kbuild
+    state=$output/kernel-build.state
+    stock=$project/sources/reference/firmware/stock
+
+    # Open the kernel builder's lock without creating root-owned files under sudo.
+    [[ -f $release_dir/.build.lock ]] || die "Run scripts/build-kernel $device $profile first"
+    exec 9<"$release_dir/.build.lock"
+    flock 9
+    check_kernel_build
+    kernel_release=$(< "$kbuild/include/config/kernel.release")
+}
+
+install_firmware_manifest() {
+    local manifest=$1 source_dir=$2 destination=$3
+    local name target
+    while read -r name target; do
+        install -Dm0644 "$source_dir/$name" "$destination/$target"
+    done < "$device_dir/$manifest"
+}
+
+install_wlan_firmware() {
+    local firmware=$1
+    local regdb=${REGDB_DIR:-/usr/lib/firmware}
+    install_firmware_manifest "$BOOT_WLAN_MANIFEST" "$stock/$BOOT_WLAN_SOURCE" "$firmware/$BOOT_WLAN_TARGET"
+    install -m0644 "$regdb/regulatory.db" "$regdb/regulatory.db.p7s" "$firmware/"
+}

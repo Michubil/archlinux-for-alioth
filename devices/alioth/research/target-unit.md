@@ -138,5 +138,5 @@ Captured read-only from slot A Android after enabling KernelSU Next `v1.0.9`:
 
 ## Remaining follow-ups
 
-1. **Remote slot-B verification of new build**: Verify `cpu7` reaches `3187200` kHz (`cpu7_opp22`), verify `ramoops@b0000000` (`max-reason = <5>`, `LOG_BUF_SHIFT=18`) binding and warm-reset retention, and verify reading `/wlan_mac.bin` from read-only `persist` (`CONFIG_EXT4_FS=y`).
+1. **Remote slot-B verification of new build**: Verify `cpu7` reaches `3187200` kHz (`cpu7_opp22`), verify `dr_mode = "peripheral"` VBUS gadget attach, verify `ramoops@b0000000` (`max-reason = <5>`, `LOG_BUF_SHIFT=18`) binding and warm-reset retention, and verify reading `/wlan_mac.bin` from read-only `persist` (`CONFIG_EXT4_FS=y`).
 2. **Wi-Fi and accelerators**: Validate `wlan0` 5 GHz association with provisioned MAC, and validate GPU (`adreno`), VPU (`venus`), and DSP (`adsp`/`cdsp`) separately. [Accelerator acceptance](../acceleration.md#first-hardware-checks)

@@ -2,7 +2,7 @@
 """Inspect or mark the active Alioth A/B boot slot as successful in GPT.
 
 Adapted from steamosforalioth's alioth-mark-slot-successful. Qualcomm ABL on
-Alioth stores A/B state in the GPT entry attributes of boot_a/boot_b on /dev/sde:
+Alioth stores A/B state in the GPT entry attributes of boot_a/boot_b on the boot LUN:
     bits 48-49  priority
     bit  50     active
     bits 51-53  tries remaining (0..7)
@@ -12,229 +12,203 @@ Alioth stores A/B state in the GPT entry attributes of boot_a/boot_b on /dev/sde
 Safety invariants:
 - Recompute and verify all 4 CRCs (primary + backup header and entries) before
   writing a single byte.
-- Write each GPT copy (header + adjacent entries) in one atomic pwrite + fsync,
-  primary first and backup second.
+- Check each GPT copy's write length and sync it before proceeding to the next.
 - Refuse to clear the unbootable bit.
 """
 
 import argparse
+import fcntl
 import os
 import struct
 import sys
 import zlib
+from contextlib import nullcontext
+from pathlib import Path
 
 PRIO_BIT, ACTIVE_BIT, RETRY_BIT, SUCCESS_BIT, UNBOOT_BIT = 48, 50, 51, 54, 55
 RETRY_MAX = 7
+SUCCESS_MASK = (1 << SUCCESS_BIT) | (RETRY_MAX << RETRY_BIT)
 ATTR_OFF = 48
 NAME_OFF = 56
+SECTOR_SIZE = 4096
+BOOT_LABELS = ("boot_a", "boot_b")
+MAX_GPT_SPAN_BYTES = 1024 * 1024
 
 
 def log(*args):
     print("alioth-mark-slot:", *args, file=sys.stderr)
 
 
+def read_exact(fd, size, offset):
+    data = os.pread(fd, size, offset)
+    if len(data) != size:
+        raise ValueError(f"short GPT read at byte {offset}: {len(data)} of {size} bytes")
+    return data
+
+
 class Gpt:
-    def __init__(self, fd, sector_size, hdr_lba):
+    def __init__(self, fd, hdr_lba, alternate_lba):
         self.fd = fd
-        self.ss = sector_size
-        self.hdr_lba = hdr_lba
-        raw = os.pread(fd, 512, hdr_lba * sector_size)
+        raw = read_exact(fd, SECTOR_SIZE, hdr_lba * SECTOR_SIZE)
         if raw[:8] != b"EFI PART":
             raise ValueError(f"missing 'EFI PART' at LBA {hdr_lba}")
-        (self.hsz,) = struct.unpack_from("<I", raw, 12)
-        if not 92 <= self.hsz <= 512:
-            raise ValueError(f"invalid header size {self.hsz}")
-        self.hdr = bytearray(raw[: self.hsz])
-        (self.stored_hcrc,) = struct.unpack_from("<I", self.hdr, 16)
-        self.elba, self.n, self.esz = struct.unpack_from("<QII", self.hdr, 72)
-        (self.stored_ecrc,) = struct.unpack_from("<I", self.hdr, 88)
-        if self.esz < 128 or self.n == 0 or self.n > 4096:
-            raise ValueError(f"invalid entry table n={self.n} esz={self.esz}")
-        self.ents = bytearray(os.pread(fd, self.n * self.esz, self.elba * sector_size))
+        size, crc = struct.unpack_from("<II", raw, 12)
+        if not 92 <= size <= SECTOR_SIZE:
+            raise ValueError(f"invalid GPT header size {size}")
+        self.header = bytearray(raw[:size])
+        struct.pack_into("<I", self.header, 16, 0)
+        if zlib.crc32(self.header) != crc:
+            raise ValueError(f"invalid header CRC at LBA {hdr_lba}")
 
-    def hcrc(self):
-        tmp = bytearray(self.hdr)
-        tmp[16:20] = b"\0\0\0\0"
-        return zlib.crc32(bytes(tmp)) & 0xFFFFFFFF
+        current, other, first, last = struct.unpack_from("<4Q", raw, 24)
+        if (current, other) != (hdr_lba, alternate_lba) or not 1 < first <= last < max(current, other):
+            raise ValueError(f"invalid GPT bounds at LBA {hdr_lba}")
+        entries_lba, self.count, self.entry_size, crc = struct.unpack_from("<QIII", raw, 72)
+        if self.entry_size < 128 or not 1 <= self.count <= 4096:
+            raise ValueError("invalid GPT entry dimensions")
+        length = self.count * self.entry_size
+        end = entries_lba + (length + SECTOR_SIZE - 1) // SECTOR_SIZE
+        lower, upper = (2, first) if current == 1 else (last + 1, current)
+        if not lower <= entries_lba < end <= upper:
+            raise ValueError(f"GPT entries outside reserved area at LBA {entries_lba}")
 
-    def ecrc(self):
-        return zlib.crc32(bytes(self.ents)) & 0xFFFFFFFF
+        start = min(current, entries_lba)
+        span = (max(current + 1, end) - start) * SECTOR_SIZE
+        if span > MAX_GPT_SPAN_BYTES:
+            raise ValueError(f"GPT span exceeds {MAX_GPT_SPAN_BYTES} bytes")
+        self.offset = start * SECTOR_SIZE
+        self.header_offset = (current - start) * SECTOR_SIZE
+        self.buffer = bytearray(read_exact(fd, span, self.offset))
+        offset = (entries_lba - start) * SECTOR_SIZE
+        self.entries = memoryview(self.buffer)[offset : offset + length]
+        if zlib.crc32(self.entries) != crc:
+            raise ValueError(f"invalid entry CRC at LBA {entries_lba}")
 
-    def verify(self):
-        errors = []
-        if self.hcrc() != self.stored_hcrc:
-            errors.append(f"header CRC {self.hcrc():08x} != {self.stored_hcrc:08x}")
-        if self.ecrc() != self.stored_ecrc:
-            errors.append(f"entries CRC {self.ecrc():08x} != {self.stored_ecrc:08x}")
-        return errors
-
-    def names(self):
-        out = {}
-        for i in range(self.n):
-            rec = self.ents[i * self.esz : (i + 1) * self.esz]
-            if rec[:16] == b"\0" * 16:
+    def boot_slots(self):
+        slots = {}
+        for index in range(self.count):
+            start = index * self.entry_size
+            if self.entries[start : start + 16] == bytes(16):
                 continue
-            name = rec[NAME_OFF : NAME_OFF + 72].decode("utf-16-le", "replace").split("\0")[0]
-            out[name] = i
-        return out
+            offset = start + NAME_OFF
+            name = bytes(self.entries[offset : offset + 72]).decode("utf-16-le", "replace").split("\0")[0]
+            if name in BOOT_LABELS:
+                if name in slots:
+                    raise ValueError(f"duplicate GPT label {name}")
+                slots[name] = index
+        return slots
 
-    def attr(self, idx):
-        return struct.unpack_from("<Q", self.ents, idx * self.esz + ATTR_OFF)[0]
+    def attr(self, index):
+        return struct.unpack_from("<Q", self.entries, index * self.entry_size + ATTR_OFF)[0]
 
-    def set_attr(self, idx, val):
-        struct.pack_into("<Q", self.ents, idx * self.esz + ATTR_OFF, val)
+    def set_attr(self, index, value):
+        struct.pack_into("<Q", self.entries, index * self.entry_size + ATTR_OFF, value)
 
     def write(self):
-        struct.pack_into("<I", self.hdr, 88, self.ecrc())
-        struct.pack_into("<I", self.hdr, 16, 0)
-        struct.pack_into("<I", self.hdr, 16, self.hcrc())
-
-        lo = min(self.hdr_lba, self.elba)
-        ent_sectors = (self.n * self.esz + self.ss - 1) // self.ss
-        hi = max(self.hdr_lba + 1, self.elba + ent_sectors)
-        buf = bytearray(os.pread(self.fd, (hi - lo) * self.ss, lo * self.ss))
-        off = (self.hdr_lba - lo) * self.ss
-        buf[off : off + self.hsz] = self.hdr
-        off = (self.elba - lo) * self.ss
-        buf[off : off + len(self.ents)] = self.ents
-        os.pwrite(self.fd, bytes(buf), lo * self.ss)
+        struct.pack_into("<I", self.header, 88, zlib.crc32(self.entries))
+        struct.pack_into("<I", self.header, 16, zlib.crc32(self.header))
+        self.buffer[self.header_offset : self.header_offset + len(self.header)] = self.header
+        written = os.pwrite(self.fd, self.buffer, self.offset)
+        if written != len(self.buffer):
+            raise OSError(f"short GPT write at byte {self.offset}: {written} of {len(self.buffer)} bytes")
         os.fsync(self.fd)
 
 
-def find_device():
-    for d in sorted(os.listdir("/sys/block")):
-        if not d.startswith(("sd", "nvme", "mmcblk")):
-            continue
-        for prefix in ("/dev", "/dev/block"):
-            path = f"{prefix}/{d}"
-            if not os.path.exists(path):
-                continue
-            try:
-                fd = os.open(path, os.O_RDONLY)
-            except OSError:
-                continue
-            try:
-                for ss in (4096, 512):
-                    try:
-                        gpt = Gpt(fd, ss, 1)
-                    except ValueError:
-                        continue
-                    if any(k.startswith("boot_") for k in gpt.names()):
-                        return path
-            finally:
-                os.close(fd)
-    return None
+def boot_disk():
+    disks = set()
+    slots = {}
+    for label in BOOT_LABELS:
+        part = (Path("/dev/disk/by-partlabel") / label).resolve(strict=True)
+        node = (Path("/sys/class/block") / part.name).resolve(strict=True)
+        if not part.is_block_device() or f"PARTNAME={label}" not in (node / "uevent").read_text().splitlines():
+            raise ValueError(f"invalid partition for {label}")
+        disks.add(node.parent)
+        slots[label] = int((node / "partition").read_text()) - 1
+    if len(disks) != 1:
+        raise ValueError("boot partitions are on different disks")
+    disk = disks.pop()
+    if int((disk / "queue/logical_block_size").read_text()) != SECTOR_SIZE:
+        raise ValueError(f"expected {SECTOR_SIZE}-byte logical sectors on {disk.name}")
+    return Path("/dev") / disk.name, slots
+
+
+def inspect_or_mark(fd, slots, args):
+    last_lba = os.lseek(fd, 0, os.SEEK_END) // SECTOR_SIZE - 1
+    primary = Gpt(fd, 1, last_lba)
+    backup = Gpt(fd, last_lba, 1)
+    # Usable range, disk GUID and entry dimensions must agree.
+    if primary.header[40:72] != backup.header[40:72] or primary.header[80:88] != backup.header[80:88]:
+        raise ValueError("primary and backup GPT layouts differ")
+    if primary.boot_slots() != slots or backup.boot_slots() != slots:
+        raise ValueError("GPT boot entries disagree with the kernel partition numbers")
+
+    if args.status:
+        for name, index in slots.items():
+            attr = primary.attr(index)
+            print(
+                f"{name}: attr=0x{attr:016x} prio={(attr >> PRIO_BIT) & 3} "
+                f"active={(attr >> ACTIVE_BIT) & 1} retry={(attr >> RETRY_BIT) & 7} "
+                f"successful={(attr >> SUCCESS_BIT) & 1} unbootable={(attr >> UNBOOT_BIT) & 1}"
+            )
+            if backup.attr(index) != attr:
+                log(f"{name}: backup attr=0x{backup.attr(index):016x}")
+        return
+
+    active = [name for name, index in slots.items() if primary.attr(index) & (1 << ACTIVE_BIT)]
+    if len(active) != 1:
+        raise ValueError(f"expected one active boot slot, found {active}")
+    name = active[0]
+    suffix = name.removeprefix("boot")
+    cmdline = Path("/proc/cmdline").read_text().split()
+    running = [arg for arg in cmdline if arg.startswith("androidboot.slot_suffix=")]
+    if running != [f"androidboot.slot_suffix={suffix}"]:
+        raise ValueError(f"kernel slot suffix {running} does not confirm {name}")
+
+    index = slots[name]
+    attr = primary.attr(index)
+    if attr & (1 << UNBOOT_BIT):
+        raise ValueError(f"{name} is marked unbootable")
+    # Allow a retry after only one copy was synced. All other bytes must match.
+    pending = []
+    for label, gpt in (("backup", backup), ("primary", primary)):
+        current = gpt.attr(index)
+        updated = current | SUCCESS_MASK
+        if current != updated:
+            pending.append((label, gpt))
+            gpt.set_attr(index, updated)
+    if primary.entries != backup.entries:
+        raise ValueError("GPT copies differ outside the active slot success and retry bits")
+    if args.print_active:
+        print(suffix)
+        return
+    if not pending:
+        log(f"{name} is already successful (retry={RETRY_MAX})")
+        return
+    for label, gpt in pending:
+        log(f"{label} GPT: set {name} attr=0x{gpt.attr(index):016x}")
+        if not args.dry_run:
+            gpt.write()
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Inspect or mark Alioth A/B GPT boot slot attributes")
-    ap.add_argument("--device", help="Block device containing boot_a/boot_b (auto-detected if omitted)")
-    ap.add_argument("--slot", help="Slot suffix, e.g. _a or _b (defaults to the active slot)")
-    ap.add_argument("--dry-run", action="store_true", help="Verify GPT and print planned change without writing")
-    ap.add_argument("--print-active", action="store_true", help="Print active slot suffix (_a or _b) and exit")
-    ap.add_argument("--status", action="store_true", help="Print all boot_* slot attributes and exit")
-    args = ap.parse_args()
-
-    dev = args.device or find_device()
-    if not dev:
-        log("cannot find a block device with boot_* partitions")
-        return 1
-
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="Verify GPT and print the planned change")
+    mode.add_argument("--print-active", action="store_true", help="Print the confirmed running slot suffix")
+    mode.add_argument("--status", action="store_true", help="Print both boot slot attributes")
+    args = parser.parse_args()
     readonly = args.dry_run or args.print_active or args.status
-    fd = os.open(dev, os.O_RDONLY if readonly else os.O_RDWR)
-    try:
-        pri = None
-        last = None
-        for ss in (4096, 512):
-            try:
-                pri = Gpt(fd, ss, 1)
-                break
-            except ValueError as exc:
-                last = exc
-        if pri is None:
-            log(f"{dev}: cannot read primary GPT: {last}")
-            return 1
-
-        bad = pri.verify()
-        if bad:
-            log(f"{dev}: primary GPT verification failed: {'; '.join(bad)}")
-            return 1
-
-        (bak_lba,) = struct.unpack_from("<Q", pri.hdr, 32)
-        try:
-            bak = Gpt(fd, pri.ss, bak_lba)
-        except ValueError as exc:
-            log(f"{dev}: cannot read backup GPT (LBA {bak_lba}): {exc}")
-            return 1
-        bad = bak.verify()
-        if bad:
-            log(f"{dev}: backup GPT verification failed: {'; '.join(bad)}")
-            return 1
-
-        names = pri.names()
-        boots = {k: i for k, i in names.items() if k.startswith("boot_")}
-        if not boots:
-            log(f"{dev}: no boot_* entries found")
-            return 1
-
-        if args.status:
-            for k in sorted(boots):
-                a = pri.attr(boots[k])
-                print(
-                    f"{k}: attr=0x{a:016x} prio={(a >> PRIO_BIT) & 3} "
-                    f"active={(a >> ACTIVE_BIT) & 1} retry={(a >> RETRY_BIT) & 7} "
-                    f"successful={(a >> SUCCESS_BIT) & 1} unbootable={(a >> UNBOOT_BIT) & 1}"
-                )
-            return 0
-
-        if args.print_active:
-            act = [k for k, i in boots.items() if (pri.attr(i) >> ACTIVE_BIT) & 1]
-            if len(act) != 1:
-                log(f"expected exactly one active boot_* slot, found {act or 'none'}")
-                return 1
-            print(act[0].removeprefix("boot"))
-            return 0
-
-        if args.slot:
-            name = "boot" + args.slot
-            if name not in boots:
-                log(f"missing {name} (available: {' '.join(sorted(boots))})")
-                return 1
-        else:
-            act = [k for k, i in boots.items() if (pri.attr(i) >> ACTIVE_BIT) & 1]
-            if len(act) != 1:
-                log(f"expected exactly one active boot_* slot, found {act or 'none'}; specify --slot")
-                return 1
-            name = act[0]
-
-        a = pri.attr(boots[name])
-        if (a >> UNBOOT_BIT) & 1:
-            log(f"{name} is marked unbootable; refusing to override")
-            return 1
-
-        retry = (a >> RETRY_BIT) & 7
-        if (a >> SUCCESS_BIT) & 1 and retry == RETRY_MAX:
-            log(f"{name} is already successful (retry={retry})")
-            return 0
-
-        new = (a | (1 << SUCCESS_BIT)) & ~(7 << RETRY_BIT) | (RETRY_MAX << RETRY_BIT)
-        log(f"{name}: attr 0x{a:016x} -> 0x{new:016x} (successful 0->1, retry {retry}->{RETRY_MAX})")
-        if args.dry_run:
-            log("--dry-run: no bytes written")
-            return 0
-
-        for gpt in (pri, bak):
-            idx = gpt.names().get(name)
-            if idx is None:
-                log(f"backup GPT missing {name}; refusing partial update")
-                return 1
-            gpt.set_attr(idx, new)
-            gpt.write()
-        log("updated primary and backup GPT")
-    finally:
-        os.close(fd)
-    return 0
+    with nullcontext() if readonly else open("/run/alioth-gpt.lock", "a") as lock:
+        if not readonly:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        device, slots = boot_disk()
+        with device.open("rb" if readonly else "r+b", buffering=0) as disk:
+            inspect_or_mark(disk.fileno(), slots, args)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        main()
+    except (OSError, ValueError) as exc:
+        log(exc)
+        sys.exit(1)

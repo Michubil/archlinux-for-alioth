@@ -1,0 +1,100 @@
+# Alioth bring-up and recovery
+
+The first successful slot B boot on the China Redmi K40 (`M2012K11AC`, `OS1.0.3.0.TKHCNXM`) used Linux `7.3.7-alioth-bringup` and a standalone AArch64 initramfs. [Target unit capture](../devices/alioth/research/target-unit.md)
+
+## Boot chain and image format
+
+Verified ABL layout: AOSP header v0, 4096-byte pages, kernel offset `0x00008000`, ramdisk offset `0x02000000` (32 MiB, required to clear the ~18.5 MiB uncompressed `Image`), and tags offset `0x00000100`. The payloads are `gzip(Image)` followed by the raw `sm8250-xiaomi-alioth.dtb`, and a separate gzip `newc` initramfs. Second stage, OS version and patch level are zero, and the image is unsigned. [Device configuration](../devices/alioth/boot.conf)
+
+ABL supplies the live FDT, RAM banks, reservations, ramdisk extent and final command line. The image passes `rdinit=/sbin/bringup-init console=tty0 console=ttyGS0 loglevel=7`, giving early boot output on the panel via `simpledrm` (`tty0`) and a root shell on USB ACM (`ttyGS0`) once ConfigFS binds. On the target handset's ABL, `boot_a`/`boot_b` are 192 MiB and `max-download-size` is 768 MiB; the packer enforces a 128 MiB cap (`BOOT_MAX_BYTES`).
+
+The installed Alioth ABL blocks `fastboot boot` while the active slot retains its stock DTBO. The verified path loads the kernel and initramfs from slot B, then runs entirely in RAM. The first successful boot used an erased `dtbo_b` and preserved Android on slot A. [Boot evidence](../devices/alioth/research/target-unit.md#first-mainline-bring-up-slot-b-737-alioth-bringup)
+
+## Host build and artifacts
+
+Follow the [host setup](../README.md#构建内核) and [shared image preparation](../README.md#镜像共用依赖). The [userspace preparation script](../scripts/prepare-initramfs-userspace) pins BusyBox, Dropbear and the AArch64 libraries.
+
+Use an Ed25519 identity in a persistent private directory outside the project. For a new identity, run `ssh-keygen -t ed25519 -f /path/to/private/id_ed25519`. Supply its public key to the [bring-up build](../README.md#构建-bring-up-启动镜像).
+
+Find `boot.img`, the kernel payload, DTB, initramfs, build log and package list in `out/alioth/<tag>/bringup/boot-image/`. The initramfs relies on built-in drivers and includes the K11A WLAN firmware and signed regulatory database.
+
+BusyBox PID 1 mounts virtual and RAM filesystems and enumerates UFS without mounting Android volumes or changing slot state. The packer copies the [board USB settings](../devices/alioth/overlay/etc/default/alioth-usb-ncm) into `/etc/usb-debug.conf`. The gadget waits for `a600000.usb` and binds composite USB NCM (`192.168.77.2/30`, key-only Dropbear SSH) and ACM (`/dev/ttyACM0`, direct root shell).
+
+## Deploying to inactive slot B
+
+Obtain explicit authorization for the intended phone operations, including any NAS-mediated access. The following procedure covers the bring-up image while Android still owns `userdata`. [Production migration](production.md#storage-migration-and-recovery) has separate requirements.
+
+Build on the laptop and transfer the selected `boot.img` to the NAS. SSH to the NAS to run ADB or Fastboot on its USB connection to the handset. After the RAM boot, the same cable carries NCM and ACM.
+
+Before each write, verify the current device state. Slot A must be active, bootable and marked successful, and B must be inactive. In bootloader Fastboot, check for `a`, `no` and `yes`, respectively, from these queries.
+
+```bash
+fastboot getvar current-slot
+fastboot getvar slot-unbootable:a
+fastboot getvar slot-successful:a
+```
+
+Stop if the slot state is unknown or differs. Preserve all slot A partitions. Confirm the latest [bring-up build](../README.md#构建-bring-up-启动镜像) succeeded for the pinned tag in [device.conf](../devices/alioth/device.conf). A failed build can leave an earlier `boot.img` at the same path.
+
+### Initial setup
+
+If slot B still contains its stock DTBO and erasure is explicitly authorized, run `fastboot erase dtbo_b`. The [first bring-up record](../devices/alioth/research/target-unit.md) documents this step on the target handset. Skip it for updates while `dtbo_b` remains erased.
+
+### Install or update the image
+
+With `dtbo_b` already erased, write only `boot_b`. Run this from the NAS directory containing the transferred image for the configured tag.
+
+```bash
+fastboot flash boot_b ./boot.img
+```
+
+After a successful write, switch slots and reboot when those actions are authorized.
+
+```bash
+fastboot --set-active=b
+fastboot reboot
+```
+
+For an authorized remote update from rooted Android on slot A, confirm the same slot conditions using `bootctl` and confirm that `dtbo_b` was already erased. Transfer the bring-up image and use `adb shell su` to write it to `/dev/block/by-name/boot_b` with `dd`. After a successful write, use `bootctl set-active-boot-slot 1` and reboot within the approved scope.
+
+## Connecting over USB
+
+On the NAS, find the NCM interface with MAC `02:4b:34:30:00:01` (`ip -br link`) and assign `192.168.77.1/30`:
+
+```bash
+usb_if=enp3s0f0u10
+sudo ip addr replace 192.168.77.1/30 dev "$usb_if"
+sudo ip link set dev "$usb_if" up
+```
+
+From the laptop's repository root, use the NAS as the SSH jump host. Replace `nas` with its SSH alias.
+
+```bash
+ssh_state=$(mktemp -d /tmp/k40-ssh-session.XXXXXX)
+ssh -F devices/alioth/config/bringup-ssh.conf -o 'ProxyCommand=ssh -W %h:%p nas' \
+    -o UserKnownHostsFile="$ssh_state/known_hosts" -i /path/to/private/id_ed25519 alioth-bringup
+```
+
+For the ACM serial console, open `/dev/ttyACM0` on the NAS at `115200` baud (`picocom --baud 115200 /dev/ttyACM0`) and press Enter.
+
+## Factory Wi-Fi address in RAM
+
+The first mainline boot registered `wlan0` with an all-zero address. During an authorized Wi-Fi session, use the RAM shell over USB before starting wireless authentication. The [factory address reader](../devices/alioth/tools/alioth-wlan-mac) mounts `persist` with `ro,noload`, reads `/wlan_mac.bin` and unmounts it before returning the address.
+
+```sh
+(
+    set -e
+    mac=$(alioth-wlan-mac)
+    ip link set dev wlan0 address "$mac"
+    test "$(cat /sys/class/net/wlan0/address)" = "$mac"
+    echo 'Factory WLAN address verified'
+)
+```
+
+The interface change lasts until reboot. Verify 5 GHz association, traffic and reconnect during [P1 functional acceptance](testing.md#before-storage-migration).
+
+## Recovery
+
+- **Return to Android before storage migration**. With slot A intact and the Android F2FS `userdata` still in place, hold **Volume Down + Power** to enter bootloader Fastboot. For an authorized switch and reboot, run `fastboot --set-active=a` followed on success by `fastboot reboot`. After migration, see [recovery limits](production.md#storage-migration-and-recovery).
+- If `getvar:max-download-size` returns `GetVar Variable Not found`, an authorized `fastboot reboot bootloader` can restore the UEFI Fastboot session. Recheck slot state before flashing.
+- For an authorized restart of an unresponsive handset, hold **Power** for over 10 seconds, then **Volume Down + Power** for bootloader Fastboot. The bring-up kernel displays early diagnostics via `simpledrm` (`tty0`).

@@ -1,0 +1,30 @@
+#!/bin/sh
+# Print the factory WLAN address for both the RAM shell and production first boot.
+set -eu
+
+persist_dev=
+for uevent in /sys/class/block/*/uevent; do
+    if grep -Fqx PARTNAME=persist "$uevent"; then
+        node=${uevent%/uevent}
+        persist_dev=/dev/${node##*/}
+        break
+    fi
+done
+if [ ! -b "$persist_dev" ]; then
+    echo 'alioth-wlan-mac: persist partition unavailable' >&2
+    exit 1
+fi
+
+mnt=$(mktemp -d /run/alioth-persist.XXXXXX)
+trap 'umount "$mnt" 2>/dev/null || true; rmdir "$mnt" 2>/dev/null || true' EXIT
+mount -t ext4 -o ro,noload,nodev,nosuid,noexec "$persist_dev" "$mnt"
+raw=$(sed -n 's/^wlan0=\([[:xdigit:]][02468aAcCeE][[:xdigit:]]\{10\}\)[[:space:]]*$/\1/p' "$mnt/wlan_mac.bin")
+umount "$mnt"
+rmdir "$mnt"
+trap - EXIT
+
+if [ "${#raw}" -ne 12 ] || [ "$raw" = 000000000000 ]; then
+    echo 'alioth-wlan-mac: invalid factory WLAN address' >&2
+    exit 1
+fi
+printf '%s\n' "$raw" | sed 'y/ABCDEF/abcdef/; s/../&:/g; s/:$//'

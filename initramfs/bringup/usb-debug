@@ -2,6 +2,8 @@
 set -eu
 exec 2>/dev/kmsg
 
+# Installed by scripts/build-boot-image from the board USB settings.
+# shellcheck source=/dev/null
 . /etc/usb-debug.conf
 
 log() {
@@ -63,10 +65,10 @@ if [ ! -e /run/usb-gadget-ready ]; then
     printf '0x01\n' > "$gadget/bDeviceProtocol"
     mkdir "$gadget/strings/0x409" "$gadget/configs/c.1"
     printf 'Linux\n' > "$gadget/strings/0x409/manufacturer"
-    printf '%s\n' "$USB_PRODUCT" > "$gadget/strings/0x409/product"
+    printf '%s bring-up\n' "$USB_PRODUCT" > "$gadget/strings/0x409/product"
     mkdir "$ncm" "$acm"
-    printf '02:4b:34:30:00:01\n' > "$ncm/host_addr"
-    printf '02:4b:34:30:00:02\n' > "$ncm/dev_addr"
+    printf '%s\n' "$USB_NCM_HOST_MAC" > "$ncm/host_addr"
+    printf '%s\n' "$USB_NCM_DEV_MAC" > "$ncm/dev_addr"
     printf 'debug%%d\n' > "$ncm/ifname"
     printf '1\n' > "$acm/console"
     ln -s "$ncm" "$gadget/configs/c.1/ncm.usb0"
@@ -81,9 +83,10 @@ fi
 step='configuring the NCM link'
 iface=$(cat "$ncm/ifname")
 ip link set dev "$iface" up
-ip addr replace 192.168.77.2/30 dev "$iface"
-log 6 "$iface uses 192.168.77.2/30"
+ip addr replace "$USB_NCM_ADDRESS" dev "$iface"
+log 6 "$iface uses $USB_NCM_ADDRESS"
 
 step='serving USB SSH'
-log 6 'starting key-only SSH on 192.168.77.2:22'
-dropbear -F -E -R -s -j -k -p 192.168.77.2:22
+listen=${USB_NCM_ADDRESS%/*}:22
+log 6 "starting key-only SSH on $listen"
+dropbear -F -E -R -s -j -k -p "$listen"
