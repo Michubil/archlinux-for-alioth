@@ -7,4 +7,6 @@ The skill files and Coccinelle reference are verbatim from Sasha Levin's Linux `
 - [stable-tag](stable-tag/SKILL.md) for stable backport eligibility and prerequisites.
 - [find-siblings](find-siblings/SKILL.md) for related instances of a confirmed defect.
 
+Codex discovers these skills through relative directory symlinks in [`.agents/skills/`](../.agents/skills/). Each `.agents/skills/<name>` points to `../../skills/<name>`. Update the upstream files here when syncing revisions, record the new source revision above and keep the link names aligned with each `SKILL.md` name.
+
 Resolve kernel paths in `sources/linux/` and follow [AGENTS.md](../AGENTS.md). Verify official refs when the shallow checkout lacks the required history. [Optional Coccinelle search](find-siblings/references/coccinelle.md)
