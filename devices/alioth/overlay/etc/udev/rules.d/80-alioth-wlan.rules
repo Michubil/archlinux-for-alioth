@@ -1,0 +1,1 @@
+ACTION=="add", SUBSYSTEM=="net", KERNEL=="wlan0", DRIVERS=="ath11k_pci", TAG+="systemd", ENV{SYSTEMD_WANTS}+="alioth-wlan-rx.service"

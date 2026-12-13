@@ -339,6 +339,10 @@ With the original configuration, iwd 3.12 logged `Cannot assign requested addres
 - **Direct SSH** — The laptop later authenticated directly to the handset's public IPv6 address on TCP 22233 using ML-DSA-44 + Ed25519. The NAS updated the wildcard AAAA record using the shared /64 prefix and the handset's interface identifier. The handset also accepted USB SSH from the NAS on 22233. These port and firewall settings apply to this deployment.
 - **Repository access** — The configured Arch Linux ARM mirror served the full `aarch64/core/core.db` request after reconnect. HTTPS to the separate `archlinuxarm.org` website timed out on both the phone and the NAS.
 
+### Wi-Fi download baseline
+
+The operator reported 4.07 MB/s on the K40 and 34.88 MB/s on the NAS with ten concurrent downloads from the same Tsinghua mirror node. On `7.3.8-alioth-production`, Wi-Fi negotiated 1200.9 Mbit/s with power saving off. Wi-Fi interrupts landed on CPU0, which spent 100% of its time in softirq processing while the other cores were nearly idle. Pinning the downloader to a performance core yielded 38.72 Mbit/s with CPU0 still saturated. [Receive steering](../server-hardware.md#receive-steering) awaits a handset retest.
+
 ### Server userspace
 
 On the installed Arch Linux ARM system, removing redundant networking, editor and initramfs packages and their unused dependencies freed 49.41 MiB. Pacman reported 155 installed packages, no orphans and a clean dependency database. Systemd reported `running` with zero failed units.

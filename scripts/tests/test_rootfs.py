@@ -138,6 +138,45 @@ class RootfsTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("DefaultInterface=ath11k_pci", result.stderr)
 
+    def test_wlan_receive_steering(self) -> None:
+        result = self.stage()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        wlan = self.root / "sys/class/net/wlan0"
+        driver = self.root / "sys/bus/pci/drivers/ath11k_pci"
+        driver.mkdir(parents=True)
+        msi = wlan / "device/msi_irqs"
+        msi.mkdir(parents=True)
+        (wlan / "device/driver").symlink_to(driver)
+
+        def irq(number: int, action: str, *, member: bool = True) -> Path:
+            if member:
+                (msi / str(number)).touch()
+            actions = self.root / f"sys/kernel/irq/{number}/actions"
+            actions.parent.mkdir(parents=True)
+            actions.write_text(action + "\n")
+            affinity = self.root / f"proc/irq/{number}/smp_affinity_list"
+            affinity.parent.mkdir(parents=True)
+            affinity.write_text("0\n")
+            return affinity
+
+        data = [irq(n, "DP_EXT_IRQ") for n in (43, 45, 48, 52)]
+        other = [irq(44, "ce0"), irq(47, "mhi,DP_EXT_IRQ"), irq(50, "DP_EXT_IRQ", member=False)]
+        queues = [wlan / f"queues/rx-{n}/rps_cpus" for n in range(2)]
+        for mask in queues:
+            mask.parent.mkdir(parents=True)
+            mask.write_text("0\n")
+
+        helper = self.root / "usr/lib/alioth/alioth-wlan-rx"
+        self.assertTrue(helper.is_file(), "missing WLAN receive steering in the production rootfs")
+        rule = self.root / "etc/udev/rules.d/80-alioth-wlan.rules"
+        service = self.root / "etc/systemd/system/alioth-wlan-rx.service"
+        self.assertIn(f'ENV{{SYSTEMD_WANTS}}+="{service.name}"', rule.read_text())
+        self.assertIn(f"ExecStart=/{helper.relative_to(self.root)}", service.read_text().splitlines())
+        subprocess.run([helper, self.root], check=True)
+        self.assertEqual([p.read_text().strip() for p in data], ["4", "5", "6", "4"])
+        self.assertEqual([p.read_text().strip() for p in other], ["0", "0", "0"])
+        self.assertEqual([int(p.read_text(), 16) for p in queues], [0x70, 0x70])
+
     def test_reject_stock_sqe(self) -> None:
         self.sqe.write_bytes(bytes.fromhex("00000000 93d06d01"))
         result = self.stage()

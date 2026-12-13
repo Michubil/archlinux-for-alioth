@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+shopt -s nullglob
+
+root=${1:-}
+wlan=$root/sys/class/net/wlan0
+[[ $wlan/device/driver -ef $root/sys/bus/pci/drivers/ath11k_pci ]] || exit 0
+
+log() { printf 'alioth-wlan-rx: %s\n' "$*" >&2; }
+
+# DesignWare redirects each MSI to one CPU. Leave shared and control vectors alone.
+cpu=4
+for vector in "$wlan"/device/msi_irqs/[0-9]*; do
+    irq=${vector##*/}
+    actions=$root/sys/kernel/irq/$irq/actions
+    [[ -r $actions && $(< "$actions") == DP_EXT_IRQ ]] || continue
+    printf '%s\n' "$cpu" > "$root/proc/irq/$irq/smp_affinity_list" ||
+        log "could not move IRQ $irq to CPU$cpu"
+    cpu=$((cpu == 6 ? 4 : cpu + 1))
+done
+
+# RPS hashes flows onto CPUs 4-6 even when ath11k has only one shared MSI.
+masks=("$wlan"/queues/rx-*/rps_cpus)
+if (( ${#masks[@]} == 0 )); then
+    log "no RPS controls for wlan0, check CONFIG_RPS"
+fi
+for mask in "${masks[@]}"; do
+    printf '70\n' > "$mask" || log "could not set $mask"
+done

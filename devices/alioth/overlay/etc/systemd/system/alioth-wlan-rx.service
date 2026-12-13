@@ -1,0 +1,7 @@
+[Unit]
+Description=Distribute Alioth Wi-Fi receive processing across performance cores
+After=sys-subsystem-net-devices-wlan0.device
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/alioth/alioth-wlan-rx
