@@ -61,3 +61,26 @@ class RootfsTest(unittest.TestCase):
         result = self.stage()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("a650_sqe.fw", result.stderr)
+
+    def test_firstboot_cannot_confirm_the_slot(self) -> None:
+        caller = self.board / "tools/alioth-firstboot"
+        caller.write_text(
+            'MARK_SLOT=/usr/lib/alioth/alioth-mark-slot-successful\n'
+            'if [[ -x $MARK_SLOT ]]; then\n    "$MARK_SLOT"\nfi\n',
+            encoding="utf-8",
+        )
+        result = self.stage()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(caller.name, result.stderr)
+        self.assertIn("slot confirmation is manual", result.stderr)
+
+    def test_service_cannot_confirm_the_slot(self) -> None:
+        unit = self.board / "overlay/etc/systemd/system/alioth-mark-slot.service"
+        unit.write_text(
+            "[Service]\nType=oneshot\nExecStart=/usr/lib/alioth/alioth-mark-slot-successful\n",
+            encoding="utf-8",
+        )
+        result = self.stage()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(unit.name, result.stderr)
+        self.assertIn("slot confirmation is manual", result.stderr)
