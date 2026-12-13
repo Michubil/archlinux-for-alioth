@@ -32,7 +32,22 @@ def rootfs_files(device_dir):
     server = device_dir.parent.parent / "rootfs/server"
     files = {}
 
+    # Provision these at image creation or first boot, outside the shared overlays.
+    provisioned = (
+        "etc/hostname",
+        "etc/machine-id",
+        "etc/resolv.conf",
+        "etc/ssh/ssh_host_*",
+        f"etc/systemd/network/10-{device_dir.name}-wlan.link",
+        "root/.ssh/**",
+        "var/lib/iwd/**",
+    )
+
     def add(target, source, mode):
+        if any(target.full_match(pattern) for pattern in provisioned):
+            raise ValueError(
+                f"{source}: remove /{target} from the overlay. Use build-rootfs options or first-boot provisioning."
+            )
         if target in files:
             owner, _ = files[target]
             raise ValueError(f"{source}: duplicate /{target}, use {owner}")

@@ -10,7 +10,7 @@ BOARD = PROJECT / "devices/alioth"
 class RootfsTest(unittest.TestCase):
     def setUp(self) -> None:
         base = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        (PROJECT / "rootfs").copy(base / "rootfs")
+        self.server = (PROJECT / "rootfs").copy(base / "rootfs") / "server"
         (base / "devices").mkdir()
         self.board = BOARD.copy(base / "devices/alioth")
         self.root = base / "target"
@@ -40,6 +40,23 @@ class RootfsTest(unittest.TestCase):
     def test_current_board_inputs(self) -> None:
         result = self.stage()
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_overlay_cannot_publish_machine_identity(self) -> None:
+        for overlay, name in (
+            (self.server, "etc/ssh/ssh_host_ed25519_key"),
+            (self.server, "root/.ssh/authorized_keys"),
+            (self.board / "overlay", "var/lib/iwd/test.psk"),
+            (self.board / "overlay", "etc/systemd/network/10-alioth-wlan.link"),
+        ):
+            with self.subTest(name=name):
+                source = overlay / name
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_text("fixture\n", encoding="utf-8")
+                result = self.stage()
+                source.unlink()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(name, result.stderr)
+                self.assertFalse((self.root / name).exists())
 
     def test_nas_mount_must_allow_offline_boot(self) -> None:
         fstab = self.board / "overlay/etc/fstab"
