@@ -19,7 +19,9 @@ Both boot packers and the rootfs builder read the China `OS1.0.3.0.TKHCNXM` extr
 
 On the first mainline boot, ath11k loaded `WLAN.HST.1.0.1.r1-01134-QCAHSTSWPL_SILICONZ-1.586138.2.619465.3` and registered `wlan0` with an all-zero MAC. The upstream `linux-firmware` file `board-2.bin` matches generic `bus=pci,qmi-chip-id=0,qmi-board-id=255` ahead of `board.bin`. Keep the K11A `board.bin` unshadowed or generate a matching `Xiaomi_Redmi_K40` API 2 entry.
 
-The [production first-boot script](tools/alioth-firstboot) attempts to read `/wlan_mac.bin` from read-only `PARTLABEL=persist` (`/dev/sda22` on this handset) and write `/etc/systemd/network/10-alioth-wlan.link`. The kernel config disables power saving by default (`# CONFIG_CFG80211_DEFAULT_PS is not set`) and iwd sets `PowerSaveDisable=*`. Verify both the live MAC and power-save state on production hardware.
+The [Wi-Fi provisioning service](overlay/etc/systemd/system/alioth-provision-wlan.service) runs the [MAC helper](tools/alioth-provision-wlan) to read `/wlan_mac.bin` from read-only `PARTLABEL=persist` (`/dev/sda22` on this handset) and write `/etc/systemd/network/10-alioth-wlan.link`. The kernel config disables power saving by default (`# CONFIG_CFG80211_DEFAULT_PS is not set`) and iwd sets `PowerSaveDisable=*`. The live MAC matched the link file and power saving stayed off through 5 GHz association and automatic reconnect.
+
+The [iwd driver quirk](overlay/etc/iwd/main.conf) sets `DefaultInterface=ath11k_pci` so iwd keeps the default interface with its provisioned address. Verify station discovery with `iwctl station wlan0 show` and `iwctl station wlan0 scan`. A direct scan with `iw` succeeded even when iwd had no station. [Target observations](research/target-unit.md#wi-fi-station-discovery)
 
 ## Power Supply interfaces
 
@@ -36,5 +38,5 @@ SM8250 TSENS provides CPU cooling maps. Three PMIC die sensors and five populate
 
 ## Remaining verification
 
-- Verify 5 GHz 802.11ax association, reconnect and ASPM under load using the factory MAC provisioned from `persist/wlan_mac.bin`.
-- Verify `dr_mode = "peripheral"` VBUS attach, sustained thermal behavior, adapter removal/restore, clean shutdown, watchdog reset and Ramoops retention before unattended server use.
+- Verify SSH after an IPv6 prefix change and PCIe ASPM behavior under sustained traffic.
+- Verify sustained thermal behavior and battery current on the production supply, adapter removal and restoration, clean power-off and watchdog reset. The NAS USB connection supplied a 500 mA input limit and the battery discharged under all-core load. [Production measurements](research/target-unit.md#cpu-and-thermal-measurements)

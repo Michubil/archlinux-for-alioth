@@ -40,8 +40,13 @@ require_boot_arg() {
 require_boot_arg "$BOOT_CMDLINE" rdinit=/sbin/bringup-init
 require_boot_arg "$BOOT_PRODUCTION_CMDLINE" rdinit=/init
 require_boot_arg "$BOOT_PRODUCTION_CMDLINE" console=ttynull
+# ABL matches root= even inside a device-specific argument.
+for cmdline in "$BOOT_CMDLINE" "$BOOT_PRODUCTION_CMDLINE"; do
+    [[ $cmdline != *root=* && $cmdline != *androidboot.slot_suffix=* ]] ||
+        die 'Leave root= and androidboot.slot_suffix= to ABL'
+done
 [[ $BOOT_ROOT_PARTLABEL =~ ^[[:alnum:]_.-]+$ ]] || die "Invalid root partition label"
-require_boot_arg "$BOOT_PRODUCTION_CMDLINE" "$1.root=PARTLABEL=$BOOT_ROOT_PARTLABEL"
+require_boot_arg "$BOOT_PRODUCTION_CMDLINE" "$1.rootdev=PARTLABEL=$BOOT_ROOT_PARTLABEL"
 require_boot_arg "$BOOT_PRODUCTION_CMDLINE" "$1.rootsubvol=@"
 [[ $ROOTFS_SECTOR_SIZE == 4096 ]] || die "Expected 4096-byte Btrfs sectors for the 4 KiB image layout"
 
@@ -89,14 +94,11 @@ for file in scripts/lib/* "$device_dir"/*.conf; do
 done
 shellcheck -x -a -P "$device_dir" --severity=info "${shell_files[@]}"
 
-# Resolve ExecStart and ExecStop against the same paths used in the image.
+# Resolve service commands against the same paths used in the image.
 unit_root=$(mktemp -d)
 trap 'rm -rf -- "$unit_root"' EXIT
 unit_dir=$device_dir/overlay/etc/systemd/system
 units=("$unit_dir"/*.service)
-marker=$(sed -n 's/^ConditionPathExists=//p' "$unit_dir/$1-firstboot.service")
-[[ $marker == /var/lib/* && -f $device_dir/overlay$marker ]] ||
-    die "Missing first-boot marker in the device overlay: $marker"
 install -Dm644 -t "$unit_root/usr/lib/systemd/system" /usr/lib/systemd/system/*.target
 install -Dm644 -t "$unit_root/etc/systemd/system" "${units[@]}"
 for tool in "$device_dir"/tools/*; do

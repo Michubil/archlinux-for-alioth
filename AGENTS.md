@@ -12,21 +12,21 @@
 - For bring-up, SSH to the NAS that hosts the phone over USB. Prioritize USB flashing, NCM SSH and ACM recovery. Validate Wi-Fi separately as a production feature.
 - Bring up Linux in a RAM-resident initramfs. The installed ABL blocks `fastboot boot` while the active slot retains stock DTBO. Follow the [verified boot procedure](docs/bringup.md).
 - Preserve Android slot A during bring-up. Before flashing slot B, confirm on the device that B is inactive and A is bootable and marked successful.
-- Deploy to `userdata` only after acceptance of [P0 and P1 hardware](devices/alioth/research/hardware.md) and explicit authorization for [storage migration](docs/production.md).
+- Require [RAM boot, USB, UFS and recovery checks](docs/testing.md#before-storage-migration) and separate [storage migration authorization](docs/production.md#storage-migration-and-recovery) before overwriting shared `userdata`. Run remaining P0 stability checks and [P1 workloads](docs/testing.md#functional-hardware) after verifying local boot and USB SSH on the installed system.
 
 ## Kernel and build
 
 - Use only official Linux Stable for kernel builds. Preserve the complete upstream tree in `sources/linux/`. Use vendor and community trees and mailing-list patches for research.
 - Track the series, tag and lifecycle in [device.conf](devices/alioth/device.conf). `active` receives features, fixes and LTS migrations. `maintenance` stays on its final LTS with security and essential fixes. `eol` receives no maintenance.
-- Check upstream drivers, SoC support, bindings and firmware first. Use standard bindings and minimal patches backed by hardware evidence. Preserve shared dependencies and unrelated upstream code. Drop superseded patches.
+- Check the pinned `KERNEL_TAG` for existing drivers, SoC data, bindings and firmware support. Before importing community code or changing kernel versions, compare the active driver path and both profiles against that tag. Reuse upstream facilities and drop redundant local overrides and patches. Keep hardware-specific changes minimal and evidence-based. Preserve shared dependencies and unrelated upstream code.
 - Use the relevant [kernel skill](skills/README.md) for patch messages, regression attribution, stable backports and related defects.
-- Build with `scripts/build-kernel alioth <profile>` (`bringup` or `production`) using AArch64 Kconfig, upstream Kbuild and Arch Clang/LLVM. The [kernel builder](docs/kernel-build.md) manages worktrees and artifacts under `out/`. Preserve local research evidence such as `out/alioth/<tag>/reference-stock/` during cleanup.
+- Build with `scripts/build-kernel alioth <profile>` (`bringup` or `production`) using AArch64 Kconfig, upstream Kbuild and Arch Clang/LLVM. The [kernel builder](docs/kernel-build.md) manages worktrees and artifacts under `out/`. Keep stock research inputs in `sources/reference/firmware/stock/` outside versioned build outputs.
 
 ## Project layout
 
 - Keep board Kconfig, DTS, patches, firmware manifests, overlays and tools in `devices/alioth/`. Shared Kconfig fragments belong in `config/kernel/`.
 - Keep the device argument on build and check commands. Drive shared scripts and initramfs profiles from [boot.conf](devices/alioth/boot.conf), [rootfs.conf](devices/alioth/rootfs.conf) and the [board overlay](devices/alioth/overlay/). Both profiles use [devices.list](initramfs/devices.list).
-- Keep portable service configuration in `rootfs/server/`. Preserve portability of data, network identity and domains. Prefer standard Linux, systemd, Kbuild and media interfaces.
+- Keep portable service configuration in `rootfs/server/`. Preserve portability of data, network identity and domains. Check existing scripts and services for functionality provided by Linux, Kbuild, systemd and Arch Linux ARM tools. Keep custom logic for device-specific behavior and recovery requirements.
 - Keep the root README in Simplified Chinese.
 
 ## Verification

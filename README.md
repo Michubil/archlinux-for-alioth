@@ -6,13 +6,17 @@
 
 ## 当前进度
 
-2026 年 12 月 9 日，目标机从槽位 B 启动 `7.3.7-alioth-bringup`，进入内存中的 BusyBox initramfs，未完成的 deferred probe 数量为 0。槽位 A 保留 Android。
+2026 年 12 月 12 日，目标机从 B 槽启动 `7.3.8-alioth-production`，在本地 UFS 上运行原生 Arch Linux ARM。共享分区 `userdata` 已迁移为 Btrfs。详见[首次生产启动记录](devices/alioth/research/target-unit.md#first-production-boot-on-linux-738)。
 
-- **实机已验证**　USB NCM（`192.168.77.2/30`，Dropbear SSH）、USB ACM（`/dev/ttyACM0`）和 `simpledrm` 屏幕控制台可用。UFS 枚举出 6 个 LUN，PM8150B 电源和电池遥测、5 路板载热敏电阻均有读数。
-- **已识别，待功能验收**　QCA6390 通过 PCIe Gen2 x1 加载原厂固件并注册 `wlan0`，首次启动时 MAC 全为零。仍需验证原机 MAC、5 GHz 联网和重连。看门狗已注册 `/dev/watchdog0`，复位行为待验证。
-- **已实现，待实机复测**　`cpu7` 3.1872 GHz OPP、CPU `ACTIVE_ONLY` 互联投票、USB 外设模式与仅受电配置、GPU/USB 稳定性补丁。Ramoops 已预留 1 MiB 内存，驱动绑定和热重启后的日志保留仍待验证。
+- **系统与存储**　四个 Btrfs 子卷已读写挂载，文件系统自动扩容到 106.30 GiB。systemd 状态为 `running`，通过 NAS 的 USB NCM 网络可用密钥登录 `192.168.77.2`。
+- **B 槽已确认**　正常重启后，主、备 GPT 均显示 `retry=7 successful=1 unbootable=0`。USB SSH 登录和根分区文件持久化验证通过。[重启记录](devices/alioth/research/target-unit.md#normal-restart-after-confirmation)
+- **P0 在线验证**　CPU7 单核负载达到 3.1872 GHz。八核满载 30 秒时 CPU 最高 81°C，NAS USB 供电下电池仍在放电。两轮 USB 双向传输均通过数据校验，传输期间 CPU0 满载，NAS 发送端出现少量丢包。[负载与传输记录](devices/alioth/research/target-unit.md#production-p0-on-linux-738)
+- **存储与温控**　Btrfs 只读校验通过。UFS 顺序直读约 31 MiB/s，原因待查。10 分钟混合负载期间 CPU 平均占用 41.36%，温度最高 62.8°C，30 秒看门狗持续续期。
+- **无线网络**　5 GHz Wi-Fi 6 开机自动联网、网卡开关后自动重连、DNS 和自动校时均通过。经 NAS 局域网完成两轮 SSH 数据回传校验。笔记本也已通过公网 IPv6 直接登录 K40。[无线验证记录](devices/alioth/research/target-unit.md#wi-fi-station-discovery)
+- **DSP**　ADSP 和 CDSP 分别通过 FastRPC 能力查询，应用负载待验证。
+- **图形与视频**　Adreno 650 通过 OpenGL ES 渲染回读。已用 6 帧灰阶片段验证 Venus 4K HEVC Main 10 解码、GPU 缩放、DMA-BUF 传递及 1080p H.264 编码。编码结束时的固件异常和 4K HEVC 编码调频错误仍需处理。[真机负载记录](devices/alioth/research/target-unit.md#p1-workloads-on-linux-738)
 
-存储迁移前还需独立验收 GPU、VPU、ADSP 和 CDSP。当前 Bring-up 镜像缺少相应模块和测试工具，临时 RAM 验收环境待实现。详见[实机记录](devices/alioth/research/target-unit.md)和[验收顺序](docs/testing.md#device-acceptance)。
+P0 待验证 USB 冷启动与延迟接入、外部供电拔插、正常关机、看门狗复位，以及正式电源下的长期温度与电量变化。Wi-Fi、GPU、VPU、ADSP 和 CDSP 分别验收。详见[验收顺序](docs/testing.md#device-acceptance)。
 
 ## 构建内核
 
@@ -57,20 +61,22 @@ sudo pacman -S --needed android-tools cpio curl dtc gzip libarchive openssh util
 
 ## 构建生产镜像
 
-构建原生 Arch Linux ARM 系统还需要[加速器固件](devices/alioth/acceleration.md#firmware-staging)和宿主机已启用的 `qemu-aarch64` binfmt 注册项。QEMU 用于在构建期间安装 AArch64 软件包。以下流程可独立于 Bring-up 镜像执行。
+构建原生 Arch Linux ARM 系统还需要[上游及原厂加速器固件](devices/alioth/acceleration.md#firmware-staging)和宿主机已启用的 `qemu-aarch64` binfmt 注册项。将上游 `linux-firmware` 放在 `sources/reference/linux-firmware/`，供构建脚本读取 Adreno SQE 和 GMU。QEMU 用于在构建期间安装 AArch64 软件包。根镜像必须通过 `--ssh-key` 提供一把有效的 OpenSSH 公钥。下例使用生产系统专用的 ML-DSA-44 + Ed25519 公钥。首次通过 USB 登录时可省略 `--wifi-psk`。
 
 ```bash
 sudo pacman -S --needed btrfs-progs qemu-user-static qemu-user-static-binfmt
 ./scripts/build-kernel alioth production
 ./scripts/build-production-boot-image alioth
 sudo ./scripts/build-rootfs alioth \
-    --ssh-key /path/to/id_ed25519.pub \
+    --ssh-key ~/.ssh/K40.pub \
     --wifi-psk /path/to/your-wifi.psk
 ```
 
-`out/alioth/<tag>/production/` 下生成 `boot-image/boot.img` 和 `rootfs/archlinux-alioth-btrfs.img`。原生系统启动、首次扩容、MAC 配置、网络、Docker、USB 兜底和故障恢复均待生产环境实机验收。
+`out/alioth/<tag>/production/` 下生成 `boot-image/boot.img` 和 `rootfs/archlinux-alioth-btrfs.img`。
 
-Btrfs 根镜像用于两个槽位共用的 GPT 分区 `userdata`。**写入镜像会覆盖 Android 的 F2FS 文件系统及用户数据。** 切换回槽位 A 无法恢复这些数据。迁移前须完成 P0、P1 验收并取得单独的存储迁移授权。详见[生产镜像与恢复条件](docs/production.md#storage-migration-and-recovery)。
+Btrfs 根镜像用于两个槽位共用的 GPT 分区 `userdata`。**写入镜像会覆盖 Android 的 F2FS 文件系统及用户数据。** 切换回槽位 A 无法恢复这些数据。完成迁移前检查后仍须单独授权[存储迁移](docs/production.md#storage-migration-and-recovery)。
+
+首次生产启动后，先通过 USB SSH 登录，确认根文件系统可写、systemd 运行正常且实际槽位符合预期。取得 GPT 写入授权后，在下次重启前[手动确认槽位](docs/production.md#manual-slot-confirmation)。
 
 ## 验证与 CI
 

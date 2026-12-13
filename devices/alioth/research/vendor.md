@@ -46,14 +46,14 @@ The v2.1 merged tree retains base selector `<356 0x20001>` and root board ID `<0
 
 ### Retained local evidence
 
-The local `sources/reference/firmware/stock/` directory holds `boot.img`, `vendor_boot.img`, `dtbo.img`, `abl.elf`, `persist.img` and `NON-HLOS.bin`. It also contains unpacked `boot/{kernel,ramdisk}`, `dtbo/07.{dtbo,dts}` and `vendor-boot/kona-0{,-alioth}.dtb` with the merged DTS. Firmware extracts live in `modem-reference/image/` and `vendor-firmware/` under that directory. The local `vbmeta.img` and `partition.xml` copies are under `out/alioth/v7.3.7/reference-stock/`.
+The local `sources/reference/firmware/stock/` directory holds `boot.img`, `vendor_boot.img`, `dtbo.img`, `abl.elf`, `persist.img`, `vbmeta.img`, `partition.xml` and `NON-HLOS.bin`. It also contains unpacked `boot/{kernel,ramdisk}`, `dtbo/07.{dtbo,dts}` and `vendor-boot/kona-0{,-alioth}.dtb` with the merged DTS. Firmware extracts live in `modem-reference/image/` and `vendor-firmware/` under that directory.
 
 ## Firmware provenance
 
 | Consumer | Reference and selection |
 | --- | --- |
 | QCA6390 | `NON-HLOS.bin` supplies `amss20.bin`, `m3.bin` and the country BDFs. MiCode selects `bd_k11a.elf`, `bd_k11agl.elf` or `bd_k11ain.elf` by SKU. The inspected upstream API 2 file has generic IDs 255 and 4 and two named Xiaomi Pad 5 Pro variants. |
-| Adreno | Recovery `vendor` supplies SQE, GMU and signed ZAP. The stock GMU matches linux-firmware. The 13,964-byte stock ZAP ELF differs from the upstream SM8250 ZAP and is the file selected by the board manifest. |
+| Adreno | The manifest selects linux-firmware SQE 0x112 and GMU. The stock SQE is 0x093 and fails the Linux 7.3.8 minimum of 0x095. The stock GMU matches upstream byte for byte. The 13,964-byte stock ZAP ELF differs from the upstream SM8250 ZAP and is the file selected by the board manifest. |
 | Venus | Stock `venus.mdt` and segments report `VIDEO.VPU.1.0-00099-PROD-1`. The inspected upstream `vpu20_p4.mbn` reports `VIDEO.VPU.1.0-00119-PROD-2`. Venus uses the board's firmware-name selection with PAS ID 9. |
 | ADSP/CDSP/SLPI | Stock `NON-HLOS.bin` supplies MDT and split images for PAS IDs 1, 18 and 12. Stock versions are `ADSP.HT.5.3-00589-SM8250-1`, `CDSP.HT.2.3-00584-SM8250-1.418756.2.440287.1` and `SLPI.HY.3.0-00253-SM8250AZL-1`. The project stages ADSP and CDSP. |
 

@@ -186,23 +186,23 @@ def inspect_or_mark(fd, slots, args):
         return
     for label, gpt in pending:
         log(f"{label} GPT: set {name} attr=0x{gpt.attr(index):016x}")
-        if not args.dry_run:
+        if args.mark_successful:
             gpt.write()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    mode = parser.add_mutually_exclusive_group()
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--mark-successful", action="store_true", help="Write success and retry bits for the active slot")
     mode.add_argument("--dry-run", action="store_true", help="Verify GPT and print the planned change")
     mode.add_argument("--print-active", action="store_true", help="Print the confirmed running slot suffix")
     mode.add_argument("--status", action="store_true", help="Print both boot slot attributes")
     args = parser.parse_args()
-    readonly = args.dry_run or args.print_active or args.status
-    with nullcontext() if readonly else open("/run/alioth-gpt.lock", "a") as lock:
-        if not readonly:
+    with open("/run/alioth-gpt.lock", "a") if args.mark_successful else nullcontext() as lock:
+        if args.mark_successful:
             fcntl.flock(lock, fcntl.LOCK_EX)
         device, slots = boot_disk()
-        with device.open("rb" if readonly else "r+b", buffering=0) as disk:
+        with device.open("r+b" if args.mark_successful else "rb", buffering=0) as disk:
             inspect_or_mark(disk.fileno(), slots, args)
 
 

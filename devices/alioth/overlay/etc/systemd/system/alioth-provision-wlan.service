@@ -1,0 +1,14 @@
+[Unit]
+Description=Provision the Alioth factory Wi-Fi MAC
+DefaultDependencies=no
+After=local-fs.target
+Wants=network-pre.target
+Before=network-pre.target sysinit.target
+ConditionFileNotEmpty=!/etc/systemd/network/10-alioth-wlan.link
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/alioth/alioth-provision-wlan
+
+[Install]
+WantedBy=sysinit.target

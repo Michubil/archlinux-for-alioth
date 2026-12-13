@@ -6,23 +6,28 @@
 | --- | --- |
 | Adreno 650 | MSM DRM render node, GEM/PRIME and GMU power management. ZAP uses 8 KiB at `0x8681a000`. |
 | Venus | SM8250 HFI v6, V4L2 memory-to-memory and PAS ID 9. Firmware uses 5 MiB at `0x86e00000`. |
-| ADSP | PAS ID 1, SMEM GLINK/RPMsg and FastRPC. Firmware uses 37 MiB at `0x8bb00000`, with a separate 8 MiB reusable heap. |
+| ADSP | PAS ID 1, SMEM GLINK/RPMsg and FastRPC. Firmware uses 37 MiB at `0x8bb00000`. FastRPC assigns a separate 8 MiB `no-map` heap to the DSP at probe. |
 | CDSP | PAS ID 18, SMEM GLINK/RPMsg and FastRPC. Firmware uses 20 MiB at `0x87800000`. |
 
-Production loads MSM as a module. The [modprobe configuration](overlay/etc/modprobe.d/alioth-msm.conf) sets `separate_gpu_kms=1` for headless rendering. Apply the same option when loading `msm` in a RAM environment to keep the GPU independent of display components. Keep stock speed bins and upstream OPPs. ADSP and CDSP boot automatically when their PAS driver probes and must announce FastRPC over GLINK. CDSP supports unsigned process domains. ADSP requires the appropriate signed domain. [Hardware mapping](research/hardware.md#p1-accelerators-and-media-interfaces)
+Production loads MSM as a module. The [modprobe configuration](overlay/etc/modprobe.d/alioth-msm.conf) sets `separate_gpu_kms=1` for headless rendering. Keep stock speed bins and upstream OPPs. ADSP and CDSP boot automatically when their PAS driver probes and must announce FastRPC over GLINK. CDSP supports unsigned process domains. ADSP requires the appropriate signed domain. [Hardware mapping](research/hardware.md#p1-accelerators-and-media-interfaces)
 
 ## Firmware staging
 
-The [rootfs builder](../../scripts/build-rootfs) copies files from `sources/reference/firmware/stock/` to `/usr/lib/firmware/` in the production image using the [K11A manifest](firmware/k11a-acceleration.files). It installs SQE, GMU and the original ZAP ELF renamed to `a650_zap.mbn`. Keep each signed Venus, ADSP and CDSP MDT image with all its listed load segments. A RAM environment for accelerator checks needs the same files when the modules first probe. [Firmware provenance](research/vendor.md#firmware-provenance)
+The [K11A manifest](firmware/k11a-acceleration.files) maps paths relative to `sources/reference/` into `/usr/lib/firmware/` on the target. Stage the following inputs before building the rootfs.
+
+- Use `linux-firmware/qcom/a650_sqe.fw` and `linux-firmware/qcom/a650_gmu.bin` from the [recorded upstream checkout](research/sources.md). Linux 7.3.8 requires A650 SQE version 0x095 or newer. The recorded revision supplies 0x112. The stock 0x093 image fails on first DRM open.
+- Use `firmware/stock/vendor-firmware/a650_zap.elf` for the Alioth signed ZAP. The builder installs it as `a650_zap.mbn`. Keep each signed Venus, ADSP and CDSP MDT image with all its listed load segments under `firmware/stock/modem-reference/image/`. [Firmware provenance](research/vendor.md#firmware-provenance)
 
 ## 4K HEVC, HDR and DMA-BUF
 
-Choose Venus on this tag. Its decoder exposes P010 and can expose Qualcomm-compressed QC10C. Iris on SM8250 rejects the Gen1 bit-depth event, and enabling it suppresses the Venus SM8250 match. The Venus and Iris encoder input tables expose NV12. P010 encode requires a corresponding exposed input format.
+Choose Venus on this tag. Iris on SM8250 rejects the Gen1 bit-depth event, and enabling it suppresses the Venus SM8250 match. Identify the encoder and decoder by `/sys/class/video4linux/video*/name`. Their device numbers changed across boots. Set HEVC on the decoder OUTPUT queue and request input buffers before enumerating CAPTURE formats. On Alioth, P010 appeared after session initialization. QC10C depends on a 10-bit source change. The encoder accepted NV12 and returned NV12 for a P010 request. Set the encoder input crop explicitly for visible heights below the aligned allocation. [Live interface checks](research/target-unit.md#production-interface-checks)
 
 The candidate pipeline is HEVC Main 10 → Venus P010 → Adreno HDR-to-SDR → NV12 → Venus H.264/HEVC. Export decoded buffers through `VIDIOC_EXPBUF` and import the GPU output through `V4L2_MEMORY_DMABUF` where both devices accept the format and allocation. Match modifiers, planes, strides, alignment and synchronization. Preserve source color and HDR metadata through tone mapping and signal the converted SDR output. Use a copy or conversion when layouts disagree. [V4L2 DMA-BUF](https://docs.kernel.org/userspace-api/media/v4l/dmabuf.html) · [DRM buffer exchange](https://docs.kernel.org/userspace-api/dma-buf-alloc-exchange.html) · [Vulkan format modifiers](https://docs.vulkan.org/refpages/latest/refpages/source/VK_EXT_image_drm_format_modifier.html)
 
 ## First hardware checks
 
-- Check the effective carveouts, signed firmware, Adreno render node, speed bin, runtime PM and SMMU faults.
-- Check Venus formats, controls, 4K Main 10 decode, NV12 encode and concurrent throughput. Validate each DMA-BUF direction and the resulting HDR-to-SDR values.
-- Verify ADSP and CDSP remoteproc/GLINK separately, including FastRPC device creation, one native call on each required process domain, IOMMU assignment and restart behavior.
+The [installed-system runs](research/target-unit.md#p1-workloads-on-linux-738) verified OpenGL ES render readback, short 4K Main 10 decode and NV12 encode runs, grayscale DMA-BUF exchange and separate FastRPC capability queries.
+
+- Resolve the Venus encoder drain fault and 4K HEVC clock errors before measuring sustained concurrent throughput.
+- Validate chroma, color metadata, HDR-to-SDR output and synchronization under pipelined operation.
+- Verify a native application call on each required DSP process domain, IOMMU assignment and restart behavior. [P1 acceptance](../../docs/testing.md#functional-hardware)

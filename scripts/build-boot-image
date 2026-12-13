@@ -10,12 +10,8 @@ source "$project/scripts/lib/boot-image"
 
 [[ $# == 2 && $1 =~ ^[a-z0-9][a-z0-9-]*$ ]] ||
     die "Usage: ${0##*/} DEVICE SSH_PUBLIC_KEY"
-public_key=$2
-command -v ssh-keygen >/dev/null || die 'Required build tool missing: ssh-keygen'
-[[ -f $public_key ]] || die 'Supply one OpenSSH Ed25519 public key file'
-awk 'NR != 1 || NF < 2 || $1 != "ssh-ed25519" || $2 !~ /^[A-Za-z0-9+/=]+$/ {exit 1}
-    END {if (NR != 1) exit 1}' "$public_key" || die 'Supply one OpenSSH Ed25519 public key file'
-ssh-keygen -e -m RFC4716 -f "$public_key" >/dev/null || die 'Invalid Ed25519 public key'
+public_key=$(read_ssh_public_key "$2")
+[[ $public_key == 'ssh-ed25519 '* ]] || die 'Bring-up requires an Ed25519 public key'
 
 install_profile() {
     local root=$1 tools=$2
@@ -24,7 +20,7 @@ install_profile() {
 
     readelf -h "$tools/usr/sbin/dropbear" | grep -E 'Machine:[[:space:]]+AArch64$'
     install -d "$root"/{lib,usr/lib,run,tmp,etc/dropbear}
-    install -d -m 0700 "$root/root" "$root/root/.ssh"
+    install -d -m 0700 "$root/root"
     install -m 0755 "$tools/usr/sbin/dropbear" "$root/sbin/dropbear"
     install -m 0755 "$device_dir/tools/$device-wlan-mac" "$root/sbin/"
     install -m 0755 "$runtime/"{bringup-init,ram-setup,usb-debug,usb-console} "$root/sbin/"
@@ -44,8 +40,7 @@ install_profile() {
     printf 'root:x:0:\n' > "$root/etc/group"
     printf '/bin/sh\n' > "$root/etc/shells"
     (umask 077; printf 'root:!:0:0:99999:7:::\n' > "$root/etc/shadow")
-    awk '{print $1, $2}' "$public_key" > "$root/root/.ssh/authorized_keys"
-    chmod 0600 "$root/root/.ssh/authorized_keys"
+    install_ssh_public_key "$root" "$public_key"
     install -m 0644 "$device_dir/$BOOT_USB_CONFIG" "$root/etc/usb-debug.conf"
     cp "$tools/packages.txt" "$stage/userspace-packages.txt"
 }

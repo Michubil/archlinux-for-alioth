@@ -1,15 +1,16 @@
 # Alioth production boot image and Arch Linux ARM rootfs
 
-Build both images on the x86_64 host. Portable service settings live in [rootfs/server](../rootfs/server/), with board-specific [overlays](../devices/alioth/overlay/) and [tools](../devices/alioth/tools/). The production boot and recovery paths await device acceptance. The [recorded boot](../devices/alioth/research/target-unit.md#first-mainline-bring-up-slot-b-737-alioth-bringup) used the standalone bring-up initramfs.
+Build both images on the x86_64 host. Portable service settings live in [rootfs/server](../rootfs/server/), with board-specific [overlays](../devices/alioth/overlay/) and [tools](../devices/alioth/tools/). The [production boot record](../devices/alioth/research/target-unit.md#first-production-boot-on-linux-738) covers Btrfs expansion, systemd, USB SSH and manual B-slot confirmation.
 
 ## Host build
 
-The [rootfs configuration](../devices/alioth/rootfs.conf) selects the Btrfs sector size, accelerator manifest and board services. After installing packages, the builder applies the portable server files followed by the board overlay, including the [mount table](../devices/alioth/overlay/etc/fstab), [USB network settings](../devices/alioth/overlay/etc/systemd/network/30-usb-debug.network) and first-boot marker. It enables the selected services with `systemctl --root` using each unit's `[Install]` section.
+The [rootfs configuration](../devices/alioth/rootfs.conf) selects the Btrfs sector size, accelerator manifest and board services. After installing packages, the builder applies the portable server files followed by the board overlay, including the [mount table](../devices/alioth/overlay/etc/fstab) and [USB network settings](../devices/alioth/overlay/etc/systemd/network/30-usb-debug.network). It enables the selected services with `systemctl --root` using each unit's `[Install]` section.
 
-Follow the [kernel setup](../README.md#构建内核), [shared image preparation](../README.md#镜像共用依赖) and [production build commands](../README.md#构建生产镜像). Supply the stock [WLAN](../devices/alioth/server-hardware.md#firmware-input) and [accelerator](../devices/alioth/acceleration.md#firmware-staging) files under `sources/reference/firmware/stock/` using the source paths in the device manifests.
+Follow the [kernel setup](../README.md#构建内核), [shared image preparation](../README.md#镜像共用依赖) and [production build commands](../README.md#构建生产镜像). Prepare the stock [WLAN files](../devices/alioth/server-hardware.md#firmware-input) and both upstream and stock [accelerator firmware](../devices/alioth/acceleration.md#firmware-staging) under `sources/reference/`.
 
-- Pass an SSH public key and an iwd PSK profile named for the network. The builder preserves the profile filename under `/var/lib/iwd/`. Keep private keys and PSK profiles outside the repository.
-- The [rootfs builder](../scripts/build-rootfs) requires root for loop devices, mounts, subvolumes and ownership. It installs `btrfs-progs`, `iwd`, `iw`, `python`, `openssh`, `docker` and `docker-compose` in the chroot. The chroot uses the host DNS configuration during installation. The image uses the systemd-resolved stub. The builder checks for an enabled `/proc/sys/fs/binfmt_misc/qemu-aarch64` interpreter before preparing the image.
+- Pass `--ssh-key` with exactly one OpenSSH public key (ML-DSA-44 + Ed25519, Ed25519, RSA or NIST ECDSA). For a dedicated production key, run `ssh-keygen -t mldsa44-ed25519 -f ~/.ssh/K40` once and pass `~/.ssh/K40.pub` to the builder. Bring-up requires Ed25519. Both builders validate the key with `ssh-keygen` and install only the algorithm and key data in `/root/.ssh/authorized_keys` with mode `0600`.
+- An iwd PSK profile is optional for USB commissioning. The builder preserves its network-specific filename under `/var/lib/iwd/`. Keep private keys and PSK profiles outside the repository.
+- The [rootfs builder](../scripts/build-rootfs) requires root for loop devices, mounts, subvolumes and ownership. It installs `btrfs-progs`, `iwd`, `iw`, `python`, `openssh`, `docker`, `docker-compose` and `nano` in the chroot. It removes unneeded `dhcpcd`, `netctl`, `net-tools`, `ex-vi-compat` and `mkinitcpio` packages and their unused dependencies. The chroot uses the host DNS configuration during installation. The image uses the systemd-resolved stub. The builder checks for an enabled `/proc/sys/fs/binfmt_misc/qemu-aarch64` interpreter before preparing the image.
 
 ## Artifacts
 
@@ -30,11 +31,15 @@ The build uses 4096-byte Btrfs sectors and loop-device logical sectors. It selec
 
 **Writing the Btrfs image to the single shared `userdata` partition overwrites Android's F2FS filesystem and user data.** Selecting slot A changes the boot target and cannot restore the old filesystem. The [partition capture](../devices/alioth/research/target-unit.md) lists separate `boot_a` and `boot_b` partitions and one `userdata`.
 
-Complete [P0 and P1 acceptance](testing.md#device-acceptance) and obtain explicit authorization for storage migration before deploying to `userdata`. During bring-up, preserve Android slot A and the existing filesystem. After migration, recovery requires a bootable environment that can access the new root or restore the intended filesystem. Production recovery on this handset still needs validation.
+Complete [pre-migration checks](testing.md#before-storage-migration) and obtain explicit storage migration authorization before deploying to `userdata`. Preserve Android slot A and the existing filesystem throughout bring-up. Run [P0 stability checks](testing.md#p0-stability-on-the-installed-system) and [P1 workloads](testing.md#functional-hardware) from the installed system.
 
-The [initramfs](../initramfs/production/init) reads the device name from `/etc/device` and requires the [board boot arguments](../devices/alioth/boot.conf) `alioth.root=PARTLABEL=userdata` and `alioth.rootsubvol=@`. It ignores ABL's appended `root=`, mounts Btrfs and uses `switch_root` to start `/sbin/init`.
+Use [manual Fastboot entry](bringup.md#recovery) if production fails to boot. Hold **Volume Down + Power** and check `fastboot devices` on the NAS. The [pre-migration B-slot procedure](bringup.md#deploying-to-inactive-slot-b) relies on Android completing startup to restore A's success flag. After migration, treat Android startup on A as unverified.
 
-Production uses `console=ttynull` to provide `/dev/console` on the headless kernel. On a root mount failure, PID 1 logs to `/dev/kmsg` and schedules a reboot after 15 seconds. The `alioth.rescue=1` shell requires a build with an interactive console.
+The [initramfs](../initramfs/production/init) reads the device name from `/etc/device` and requires the [board boot arguments](../devices/alioth/boot.conf) `alioth.rootdev=PARTLABEL=userdata` and `alioth.rootsubvol=@`. It ignores ABL's appended `root=`, mounts Btrfs and uses `switch_root` to start `/sbin/init`.
+
+Keep the substring `root=` out of the packaged command line, including argument names. The [Qualcomm ABL code](https://gitlab.com/Codeaurora/abl_tianocore_edk2/blob/797918c3bf59e2d65b4acb2acdfd6883a0605ee1/QcomModulePkg/Library/BootLib/UpdateCmdLine.c) checks for this substring when deciding whether to append `androidboot.slot_suffix`. Leave the suffix to the bootloader so the running slot can be checked independently against GPT.
+
+Production uses `console=ttynull` to provide `/dev/console` on the headless kernel. On a root mount failure, PID 1 logs to `/dev/kmsg` and requests a reboot after 15 seconds. The `alioth.rescue=1` shell requires an interactive console. The production initramfs has neither ACM nor SSH. Its USB management service starts only after the root handoff.
 
 The kernel requests panic on oops and a 10-second panic timeout. The system configures `RuntimeWatchdogSec=30s`. Verify the watchdog reset, bootloader retry counter and actual fallback destination independently before relying on unattended recovery.
 
@@ -42,15 +47,38 @@ The kernel requests panic on oops and a 10-second panic timeout. The system conf
 
 | Component | Implemented behavior | Evidence to collect on Alioth |
 | --- | --- | --- |
-| [First boot](../devices/alioth/tools/alioth-firstboot) | With `/var/lib/alioth-firstboot-pending` present, expand Btrfs before networking. Read `/wlan_mac.bin` from `PARTLABEL=persist` using ext4 `ro,noload`. Publish `/etc/systemd/network/10-alioth-wlan.link` atomically and reuse it on retries. If `wlan0` already exists, apply and verify the address. | Check filesystem size, the link file and the live MAC. A failed lookup or live address update leaves the marker for the next boot. |
-| Networking | Configure `systemd-networkd`, `iwd`, `systemd-resolved` and `systemd-timesyncd` with China and global time servers. The kernel disables Wi-Fi power saving by default and iwd sets `PowerSaveDisable=*`. | Verify 5 GHz association, reconnect, power-save state, DNS and time sync without NAS. |
-| USB access | `alioth-usb-ncm.service` waits up to 15 seconds for ConfigFS and the UDC, then binds a gadget using `debug0`, `192.168.77.2/30` and system key-only `sshd`. Disable it with `systemctl disable --now alioth-usb-ncm.service` when appropriate. | Confirm access with Wi-Fi unavailable. |
-| [Slot confirmation](../devices/alioth/overlay/etc/systemd/system/alioth-mark-slot.service) | The unit runs after `multi-user.target` and invokes `alioth-mark-slot-successful` to mark the active slot in GPT. | Inspect slot state separately from first-boot, network and Docker health. |
+| Root filesystem | The [root mount](../devices/alioth/overlay/etc/fstab) uses `x-systemd.growfs` to grow Btrfs to the size of the existing partition at boot. | Check `systemd-growfs-root.service` and the filesystem size independently of Wi-Fi provisioning. |
+| [Wi-Fi MAC](../devices/alioth/tools/alioth-provision-wlan) | When `/etc/systemd/network/10-alioth-wlan.link` is missing or empty, read `/wlan_mac.bin` from `PARTLABEL=persist` using ext4 `ro,noload`. Publish the link file atomically. Apply and verify the address if `wlan0` already exists. | Check the file and live MAC. A failed read leaves provisioning pending. On subsequent boots udev applies the saved address when the interface appears. |
+| Networking | The [board iwd configuration](../devices/alioth/overlay/etc/iwd/main.conf) preserves the provisioned ath11k interface and disables Wi-Fi power saving. Networkd, resolved and timesyncd handle IP, DNS and time sync. | Confirm `iwctl station wlan0 show` finds a station after boot. Verify 5 GHz association, reconnect, power-save state, DNS and time sync without NAS. |
+| USB access | On UDC discovery, [usb-gadget.target](https://man7.org/linux/man-pages/man7/systemd.special.7.html) starts [Alioth NCM](../devices/alioth/overlay/etc/systemd/system/alioth-usb-ncm.service). The service retries failed gadget setup after 15 seconds. Networkd configures `debug0` at `192.168.77.2/30` with `ConfigureWithoutCarrier=yes`. OpenSSH starts separately. | Verify key login and traffic in both directions with Wi-Fi unavailable. Check delayed attach and reconnect. A TX stall after a successful bind bypasses the service retry. |
+
+## Manual slot confirmation
+
+The operator confirms each newly activated production slot over SSH. Bootloader retries remain limited until confirmation. On first boot, log in over USB, check that systemd reached `multi-user.target`, verify a write to the local Btrfs root and review the running slot before rebooting.
+
+Run these read-only commands as root on the handset.
+
+```bash
+systemctl is-active multi-user.target
+findmnt -no SOURCE,FSTYPE,OPTIONS /
+/usr/lib/alioth/alioth-mark-slot-successful --status
+/usr/lib/alioth/alioth-mark-slot-successful --print-active
+/usr/lib/alioth/alioth-mark-slot-successful --dry-run
+```
+
+For the initial B-slot deployment, expect `_b` and a plan for `boot_b` or an already successful slot. Stop on any failed check or unexpected GPT difference. With explicit authorization to update GPT, mark the running slot and read back its state.
+
+```bash
+/usr/lib/alioth/alioth-mark-slot-successful --mark-successful
+/usr/lib/alioth/alioth-mark-slot-successful --status
+```
+
+Expect `successful=1`, `retry=7` and `unbootable=0` on the active slot with matching backup attributes.
 
 ## Boot slot updates
 
-Both tools resolve `boot_a` and `boot_b` by GPT label and check their partition numbers on the same UFS logical unit with 4 KiB sectors. Writes require exactly one active slot in GPT and a matching `androidboot.slot_suffix` in `/proc/cmdline`. Confirm this argument on the handset before relying on automated slot confirmation. Both writers lock `/run/alioth-gpt.lock`.
+Both tools resolve `boot_a` and `boot_b` by GPT label and check their partition numbers on the same UFS logical unit with 4 KiB sectors. Writes require exactly one active slot in GPT and a matching `androidboot.slot_suffix` in `/proc/cmdline`. Both writers lock `/run/alioth-gpt.lock`. If the suffix is missing, check the packaged command line for `root=` before retrying. [B-slot confirmation on Alioth](../devices/alioth/research/target-unit.md#slot-confirmation)
 
 The [boot writer](../devices/alioth/tools/alioth-write-boot) accepts only the inactive slot. It checks the Android image magic, partition label and size, flushes writes and verifies SHA-256 on read-back.
 
-The [slot confirmation tool](../devices/alioth/tools/alioth-mark-slot-successful) verifies both GPT headers and entry arrays, including their CRCs. It sets the active slot's success bit and retry count, syncing the backup GPT before the primary. After an interruption, inspect both copies with `--status`. A retry skips an updated copy and requires all other entry bits to match. [UEFI GPT update order](https://uefi.org/specs/UEFI/2.10/05_GUID_Partition_Table_Format.html)
+The [slot confirmation tool](../devices/alioth/tools/alioth-mark-slot-successful) verifies both GPT headers and entry arrays, including their CRCs. It sets the active slot's success bit and retry count, syncing the backup GPT before the primary. After an interruption, `--status` reports primary slot attributes and logs differing backup attributes. Use `--dry-run` to check the running slot and compare both arrays under the planned update. A retry skips an updated copy and requires all other entry bits to match. [UEFI GPT update order](https://uefi.org/specs/UEFI/2.10/05_GUID_Partition_Table_Format.html)

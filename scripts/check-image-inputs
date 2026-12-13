@@ -30,7 +30,7 @@ def check_manifest(path, prefix, destinations):
 def check_server(device_dir):
     etc = Path("rootfs/server/etc")
     board_etc = device_dir / "overlay/etc"
-    for path in (etc / "iwd/main.conf", *etc.glob("systemd/network/*.network"),
+    for path in (board_etc / "iwd/main.conf", *etc.glob("systemd/network/*.network"),
                  *etc.glob("systemd/timesyncd.conf.d/*.conf"),
                  *board_etc.glob("systemd/network/*.network"),
                  *board_etc.glob("systemd/system.conf.d/*.conf")):
@@ -53,9 +53,12 @@ def check_server(device_dir):
         mounts.add(mount)
         if mount in subvolumes:
             expected = f"subvol={subvolumes[mount]}"
-            selected = [option for option in options.split(",") if option.startswith(("subvol=", "subvolid="))]
+            mount_options = options.split(",")
+            selected = [option for option in mount_options if option.startswith(("subvol=", "subvolid="))]
             if source != f"LABEL=arch-{device_dir.name}" or filesystem != "btrfs" or selected != [expected]:
                 raise ValueError(f"{fstab}:{number}: {mount} must use {expected} on the production Btrfs image")
+            if mount == "/" and "x-systemd.growfs" not in mount_options:
+                raise ValueError(f"{fstab}:{number}: root requires x-systemd.growfs")
     if missing := subvolumes.keys() - mounts:
         raise ValueError(f"{fstab}: missing mounts: {', '.join(sorted(missing))}")
 

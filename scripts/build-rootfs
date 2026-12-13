@@ -3,7 +3,7 @@
 # Requires root privileges (sudo) for loop mount, btrfs subvolumes, and root ownership.
 #
 # Usage:
-#   sudo scripts/build-rootfs DEVICE [--ssh-key PUBKEY] [--wifi-psk FILE]
+#   sudo scripts/build-rootfs DEVICE --ssh-key PUBKEY [--wifi-psk FILE]
 #       [--tarball PATH] [--size-mib 4096] [--hostname NAME]
 set -euo pipefail
 export LC_ALL=C
@@ -13,14 +13,14 @@ project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 source "$project/scripts/lib/image-inputs"
 
 usage() {
-    die "Usage: ${0##*/} DEVICE [--ssh-key PUBKEY] [--wifi-psk FILE] [--tarball PATH] [--size-mib N] [--hostname NAME]"
+    die "Usage: ${0##*/} DEVICE --ssh-key PUBKEY [--wifi-psk FILE] [--tarball PATH] [--size-mib N] [--hostname NAME]"
 }
 
 [[ $# -ge 1 && $1 =~ ^[a-z0-9][a-z0-9-]*$ ]] || usage
 device=$1
 shift
 
-ssh_key=""
+ssh_key_file=""
 wifi_psk=""
 tarball=""
 size_mib=4096
@@ -28,7 +28,11 @@ hostname="arch-$device"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --ssh-key) ssh_key=${2:-}; shift ;;
+        --ssh-key)
+            [[ -z $ssh_key_file && -n ${2:-} ]] || usage
+            ssh_key_file=$2
+            shift
+            ;;
         --wifi-psk) wifi_psk=${2:-}; shift ;;
         --tarball) tarball=${2:-}; shift ;;
         --size-mib) size_mib=${2:-}; shift ;;
@@ -38,6 +42,8 @@ while [[ $# -gt 0 ]]; do
     shift
 done
 
+[[ -n $ssh_key_file ]] || usage
+public_key=$(read_ssh_public_key "$ssh_key_file")
 [[ $EUID -eq 0 ]] || die 'Run as root (e.g. via sudo) to create Btrfs subvolumes and preserve ownership'
 [[ $size_mib =~ ^[1-9][0-9]*$ && $size_mib -ge 2048 ]] || die '--size-mib must be an integer >= 2048'
 
@@ -48,11 +54,6 @@ done
 grep -qx enabled /proc/sys/fs/binfmt_misc/qemu-aarch64 ||
     die 'Enable qemu-aarch64 with qemu-user-static-binfmt to install the target packages'
 
-if [[ -n $ssh_key ]]; then
-    [[ -f $ssh_key ]] || die "Missing SSH public key: $ssh_key"
-    grep -qE '^(ssh-ed25519|ssh-rsa|ecdsa-sha2-)' "$ssh_key" ||
-        die "$ssh_key does not look like an OpenSSH public key (do not pass a private key)"
-fi
 if [[ -n $wifi_psk ]]; then
     [[ -f $wifi_psk ]] || die "Missing iwd PSK profile: $wifi_psk"
 fi
@@ -136,20 +137,30 @@ mount -t proc proc "$mnt/proc"
 mount -t sysfs sysfs "$mnt/sys"
 mount -t tmpfs tmpfs "$mnt/run"
 # Keep the release lock in the builder, outside package hooks and their daemons.
-chroot "$mnt" /bin/bash -euo pipefail -c '
+chroot "$mnt" /bin/bash -euo pipefail -s 9<&- <<'CHROOT'
     pacman-key --init
     pacman-key --populate archlinuxarm
-    pacman -Syu --noconfirm --needed btrfs-progs iwd iw python openssh docker docker-compose
+    pacman -Syu --noconfirm --needed btrfs-progs iwd iw python openssh docker docker-compose nano
+    # Use networkd, iproute2, Nano and the initramfs built with the boot image.
+    unused=()
+    for package in dhcpcd netctl net-tools ex-vi-compat mkinitcpio; do
+        if pacman -Qqt "$package" >/dev/null 2>&1; then
+            unused+=("$package")
+        fi
+    done
+    if ((${#unused[@]})); then
+        pacman -Rs --noconfirm "${unused[@]}"
+    fi
     pacman -Scc --noconfirm
-' 9<&-
+CHROOT
 umount "$mnt/run" "$mnt/sys" "$mnt/proc" "$mnt/dev/pts" "$mnt/dev"
 ln -sfnT ../run/systemd/resolve/stub-resolv.conf "$mnt/etc/resolv.conf"
 
-# Install production kernel modules and stock/device firmware.
+# Install production kernel modules and board-selected firmware.
 install -d "$mnt/usr/lib/modules/$kernel_release"
 cp -a "$output/modules/lib/modules/$kernel_release/." "$mnt/usr/lib/modules/$kernel_release/"
 install_wlan_firmware "$mnt/usr/lib/firmware"
-install_firmware_manifest "$ROOTFS_ACCELERATOR_MANIFEST" "$stock" "$mnt/usr/lib/firmware"
+install_firmware_manifest "$ROOTFS_ACCELERATOR_MANIFEST" "$project/sources/reference" "$mnt/usr/lib/firmware"
 
 # Apply portable server overlay, then device-specific overlay and tools.
 for overlay in "$project/rootfs/server" "$device_dir/overlay"; do
@@ -164,25 +175,17 @@ done
 
 printf '%s\n' "$hostname" > "$mnt/etc/hostname"
 
-if [[ -n $ssh_key ]]; then
-    install -d -m0700 "$mnt/root/.ssh"
-    awk '{print $1, $2}' "$ssh_key" > "$mnt/root/.ssh/authorized_keys"
-    chmod 0600 "$mnt/root/.ssh/authorized_keys"
-fi
+install_ssh_public_key "$mnt" "$public_key"
 
 if [[ -n $wifi_psk ]]; then
     install -d -m0700 "$mnt/var/lib/iwd"
     install -m0600 "$wifi_psk" "$mnt/var/lib/iwd/${wifi_psk##*/}"
 fi
 
-# Enable systemd services directly via symlinks.
-mkdir -p "$mnt/etc/systemd/system/multi-user.target.wants" \
-    "$mnt/etc/systemd/system/sysinit.target.wants"
-for unit in systemd-networkd.service systemd-resolved.service iwd.service sshd.service docker.service; do
-    ln -sfn "/usr/lib/systemd/system/$unit" "$mnt/etc/systemd/system/multi-user.target.wants/$unit"
-done
-ln -sfn "/usr/lib/systemd/system/systemd-timesyncd.service" "$mnt/etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service"
-systemctl --root="$mnt" --no-reload enable "${ROOTFS_SERVICES[@]}"
+systemctl --root="$mnt" --no-reload enable systemd-networkd.service systemd-resolved.service \
+    systemd-timesyncd.service iwd.service sshd.service docker.service "${ROOTFS_SERVICES[@]}"
+# networkd also enables wait-online. Boot must work offline.
+systemctl --root="$mnt" --no-reload disable systemd-networkd-wait-online.service
 
 sync
 umount "$mnt/.snapshots" "$mnt/var/log" "$mnt/home" "$mnt"

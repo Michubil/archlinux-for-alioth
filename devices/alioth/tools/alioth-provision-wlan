@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+MAC_LINK=/etc/systemd/network/10-alioth-wlan.link
+mac=$(/usr/lib/alioth/alioth-wlan-mac)
+link_tmp=$(mktemp "$MAC_LINK.XXXXXX")
+trap 'rm -f -- "$link_tmp"' EXIT
+cat > "$link_tmp" <<EOF
+[Match]
+Driver=ath11k_pci
+
+[Link]
+MACAddress=$mac
+EOF
+chmod 0644 "$link_tmp"
+mv -T -- "$link_tmp" "$MAC_LINK"
+trap - EXIT
+
+# udev may have processed wlan0 before the link file was published.
+if [[ -e /sys/class/net/wlan0/address && $(< /sys/class/net/wlan0/address) != "$mac" ]]; then
+    ip link set dev wlan0 address "$mac"
+    if [[ $(< /sys/class/net/wlan0/address) != "$mac" ]]; then
+        echo 'Live WLAN MAC differs from the factory address' >&2
+        exit 1
+    fi
+fi

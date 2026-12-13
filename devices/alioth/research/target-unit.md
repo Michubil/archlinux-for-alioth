@@ -1,6 +1,6 @@
 # Target Redmi K40 unit hardware capture
 
-Hardware inventory and first mainline bring-up record for the sole target Redmi K40 (`alioth`) handset, captured via the NAS host on 2026-12-09. [Hardware inventory](hardware.md) · [Stock vendor evidence](vendor.md)
+Hardware observations from the Redmi K40 (`alioth`) attached to the NAS. The original inventory and first boot were captured on 2026-12-09. See the [2026-12-12 production boot](#first-production-boot-on-linux-738) for the installed system. [Hardware inventory](hardware.md) · [Stock vendor evidence](vendor.md)
 
 ## Device identity and installed stack
 
@@ -28,7 +28,7 @@ Captured directly from UEFI Bootloader Fastboot (`is-userspace: no`, `kernel: ue
 | `version-bootloader` / `version-baseband` | *(blank)* / *(blank)* | Expected for installed Alioth ABL |
 | `current-slot` / `slot-count` | `a` / `2` | Active slot A |
 | `slot-a` metadata | `successful: yes`, `unbootable: no`, `retry-count: 6` | Only currently bootable Android slot |
-| `slot-b` metadata | `successful: yes`, `unbootable: yes`, `retry-count: 6` | Initial pre-flash state; slot B now holds `7.3.7-alioth-bringup` (`boot_b`) with `dtbo_b` erased |
+| `slot-b` metadata | `successful: yes`, `unbootable: yes`, `retry-count: 6` | Initial state before the first slot B installation |
 | `snapshot-update-status` | `none` | No pending Virtual A/B snapshot merge |
 | `max-download-size` | `805306368` (768 MiB) | Far above the 128 MiB bring-up image cap |
 | `erase-block-size` / `logical-block-size` | `0x1000` / `0x1000` (4 KiB) | Matches `BOOT_PAGE_SIZE=4096` |
@@ -136,7 +136,194 @@ Captured read-only from slot A Android after enabling KernelSU Next `v1.0.9`:
 - **Factory WLAN MAC source**: `/dev/block/sda22` (`PARTLABEL=persist`, `ext4`), file `/wlan_mac.bin` (18 bytes, format `wlan0=<12-hex-MAC>`).
 - **Exact block device mapping**: `boot_a` = `sde12`, `boot_b` = `sde37`, `dtbo_a` = `sde18`, `dtbo_b` = `sde43`, `persist` = `sda22`, `super` = `sda30`, `userdata` = `sda35`.
 
+## Slot B retest on Linux 7.3.8
+
+On 2026-12-12, the NAS hosted the K40 over USB for two `boot_b` updates. Before each write, root ADB confirmed that all 32 MiB of `dtbo_b` read as zero. Bootloader Fastboot reported `product:alioth`, `unlocked:yes`, `current-slot:a`, `slot-unbootable:a:no`, `slot-successful:a:yes` and `snapshot-update-status:none`. The kernel and BusyBox initramfs ran from RAM with `androidboot.slot_suffix=_b`.
+
+### Startup and recovery
+
+- On the initial image, the NAS enumerated NCM and ACM. The first NCM connection stalled with 27 RX packets and zero TX packets on `debug0`. Cycling the NAS interface alone failed to restore traffic. Cycling `debug0` over ACM restored ping and key-only Dropbear SSH. Two subsequent boots of the same image connected directly.
+- A normal restart with `/sys/kernel/reboot/mode=cold` left pstore empty. Selecting `warm` for the next restart preserved both console and kernel records in the 1 MiB Ramoops region at `0xb0000000`. A RAM-only `LINUX_REBOOT_CMD_RESTART2` request with `bootloader` reached Fastboot. Switching to A cleared its success flag. Android restored the flag after completing startup.
+- The revised image (12,091,392 bytes) selects `reboot=warm`, omits 126 partition log messages and delays network activation until the NCM carrier-up counter stabilizes. The initial partition log had consumed 4.94–7.56 seconds. The NAS selected the data interface twice during enumeration. The exact cause of the first TX stall remains open.
+
+| Revised image, kernel time | RAM init | UDC bound | Dropbear start | USB access |
+| --- | ---: | ---: | ---: | --- |
+| From Fastboot | 13.772 s | 14.445 s | 16.626 s | NCM SSH and ACM shell |
+| After warm restart | 13.809 s | 14.555 s | 16.797 s | NCM SSH and ACM enumeration |
+
+Both boots established SSH without cycling the interface. The running `ram-setup` and `usb-debug` scripts matched the local files byte for byte. The second boot exposed `console-ramoops-0` (39,056 bytes) and `dmesg-ramoops-0` (41,257 bytes). The saved kernel log matched the preceding RAM init and UDC timestamps and ended with `reboot: Restarting system` at 62.963 s.
+
+### Hardware observations
+
+- The deferred probe list was empty. DWC3 reported high-speed operation and a configured UDC. Type-C reported `[sink]` and `[device]`. The NAS used `192.168.77.1/30` and the handset used `192.168.77.2/30`.
+- All six WDC UFS LUNs appeared. `policy7` listed 3187200 kHz as the maximum. The watchdog reported `qcom_wdt`, inactive, with a 30-second timeout. PM8150B reported USB online and the five board thermistors returned 27.9–32.7 °C in one sample.
+- QCA6390 registered `wlan0` with an all-zero MAC. The RAM helper read a valid address from `persist` using ext4 `ro,noload` and unmounted it. The [production checks](#wi-fi-station-discovery) cover live MAC application and association.
+- Linux reserved `0xff800000–0xffffffff` for the 8 MiB ADSP RPC heap as `nomap non-reusable`. FastRPC workload validation remains pending.
+
+## First production boot on Linux 7.3.8
+
+On 2026-12-12 the K40 booted Arch Linux ARM from local UFS on slot B. The previous Android F2FS filesystem on shared `userdata` was overwritten. The last verified Android A boot preceded migration.
+
+### Deployment
+
+- The RAM shell identified `userdata` on `sda35` and `boot_b` on `sde37`. Android completed startup on A and restored its success flag. Root ADB confirmed the 32 MiB `dtbo_b` was zero. Fastboot reported `alioth`, A active, successful and bootable, B inactive and no snapshot update.
+- Fastboot wrote the 10,498,048-byte production image to `boot_b`. The first 10,498,048 bytes read back from that partition after boot matched the local image.
+- The 4 GiB root image expanded from Android sparse format matched the source byte for byte on the laptop. The bootloader refused the single 523,928,032-byte transfer despite advertising a 768 MiB limit. After restarting the bootloader, `fastboot -S 128M flash userdata userdata.sparse` returned success for four segments. Subsequent queries timed out. Resetting the handset's USB connection on the NAS restored Fastboot communication. The bootloader reported B active after the switch.
+
+### Installed system
+
+- USB NCM enumerated as `Redmi K40 Linux`. The NAS reached `192.168.77.2` with two replies to two pings. The existing SSH key logged into `7.3.8-alioth-production`. PID 1 was systemd, the system state was `running` and there were zero failed units.
+- Btrfs UUID `11c93bdf-1a41-4c1e-948d-e2aaceba9b89` matched the image. All four subvolumes mounted read-write on `/dev/sda35` with Zstd level 1. The grow service finished at 7.650 s and Btrfs reported a device size of 106.30 GiB. The installed system populated its machine ID, SSH host key and WLAN link file.
+- The NCM service, sshd and `multi-user.target` became active at 16.790 s, 17.586 s and 24.157 s respectively (monotonic time). Docker and iwd were active. The nonzero live `wlan0` address matched the generated link file. The watchdog reported active with a 30-second timeout.
+- The journal reported a missing `pkcs8_key_parser` requested by `/usr/lib/modules-load.d/pkcs8.conf`. The production kernel has `CONFIG_PKCS8_PRIVATE_KEY_PARSER` disabled. The module loader reported success.
+
+### Slot confirmation
+
+On the first production boot, GPT showed B active with `retry=6 successful=0 unbootable=0`. Both `/proc/cmdline` and the live device tree's `/chosen/bootargs` lacked `androidboot.slot_suffix`. The read-only `--dry-run` refused confirmation.
+
+The original production argument `alioth.root=PARTLABEL=userdata` contained the substring `root=`. A [Qualcomm ABL implementation](https://gitlab.com/Codeaurora/abl_tianocore_edk2/blob/797918c3bf59e2d65b4acb2acdfd6883a0605ee1/QcomModulePkg/Library/BootLib/UpdateCmdLine.c) skips adding the slot suffix when it finds that substring. Renaming the argument to `alioth.rootdev` in the image and initramfs restored the suffix on this handset.
+
+On 2026-12-12 a separately authorized Fastboot update replaced the active `boot_b` image. The existing Btrfs installation supplied the root filesystem. The production modules matched those in the original root image byte for byte.
+
+- The first 10,498,048 bytes of `boot_b` matched the new image. Both sources of live boot arguments contained `alioth.rootdev=PARTLABEL=userdata` and `androidboot.slot_suffix=_b`. The slot tool returned `_b` for `--print-active`.
+- USB SSH accepted the original login key and the client verified the host key generated on first boot. All four Btrfs subvolumes mounted read-write. A temporary file on `@` passed write, `fsync` and readback. The live WLAN address matched the saved link file. systemd reported `running` with zero failed units.
+- The dry run validated both GPT copies and proposed only the success and retry bits for `boot_b`. Manual confirmation synced the backup first, then the primary. Readback showed matching copies with B at `0x007f000000000000` (`active=1 retry=7 successful=1 unbootable=0`). A retained `0x0072000000000000`. A second dry run reported B already successful.
+
+## Production P0 on Linux 7.3.8
+
+On 2026-12-12 the installed system ran on B with the NAS supplying USB power and `wlan0` down. The handset clock was unsynchronized. Durations use monotonic time.
+
+### CPU and thermal measurements
+
+The workload pinned one integer loop per selected CPU. Sampling at 1 Hz covered `cpuinfo_cur_freq` for policies 0, 4 and 7, all 12 CPU TSENS zones, five board thermistors and the CPU cooling devices. The workload had stop limits of 85 °C on CPU sensors and 43 °C on board thermistors.
+
+| Load | CPU7 median | Peak CPU temperature | Peak board temperature |
+| --- | --- | --- | --- |
+| CPU7 only, 20 s | 3.1872 GHz | 68.2 °C | 32.6 °C |
+| Eight busy loops, 30 s | 2.8416 GHz | 81.0 °C | 37.8 °C |
+| Eight loops targeting 25% duty each, 300 s with partial NCM overlap | 0.8448 GHz | 52.3 °C | 33.1 °C |
+
+During the all-core run the other two policies reached 1.8048 and 2.4192 GHz. CPU cooling states stayed at zero. The hottest CPU sensor fell to 34.5 °C within 15 s of unloading. The USB input current limit read 500 mA. All-core battery current had a median of −1.241 A, indicating battery discharge under this load despite USB power.
+
+### USB NCM under load
+
+The first TCP connection from the handset to the NAS timed out. The NAS then opened a connection to the handset over the 480 Mbit/s USB link. Both ends sent repeating 64 KiB blocks and checked the received byte pattern for 180 s. The phone received 1,859,715,072 bytes (82.47 Mbit/s) and sent 1,078,460,416 bytes (47.82 Mbit/s). Peer counts matched. All 320 concurrent pings returned, with 24.870 ms mean and 123.815 ms maximum RTT. The phone reported zero RX/TX errors or drops. NAS TX drops rose from zero to three.
+
+With a 25% target duty cycle per CPU, a 30 s sample of `/proc/stat` showed CPU0 at 100% busy during transfer and 30.54% in a later 30 s window after transfer. DWC3 interrupts ran on CPU0. The kernel logged `sched: DL replenish lagged too much` at 544.244 s uptime. Linux uses `printk_deferred_once` for this warning, so its count in the journal cannot measure recurrence within a boot.
+
+### Normal restart after confirmation
+
+After `systemctl reboot`, the NAS observed a 22.6 s gap between USB disconnect and the next Linux gadget enumeration. Restoring the NAS address and bringing up its USB interface restored key-based SSH. The host key matched, the boot ID changed, and systemd reported 20.407 s for kernel and userspace startup. The root UUID matched and a file synced to `/var/lib` before reboot passed byte comparison and was removed.
+
+The running slot was `_b`. Both GPT copies passed validation. B retained `active=1 retry=7 successful=1 unbootable=0`, A retained `0x0072000000000000`, and the dry run reported B already successful. The watchdog was active with a 30 s timeout.
+
+### USB NCM retest after restart
+
+With the CPU workload stopped, another 75 s full-duplex transfer passed the same byte checks. The handset received 807,600,128 bytes (85.82 Mbit/s) and sent 498,008,064 bytes (52.92 Mbit/s). All 100 pings returned. NAS TX drops rose from zero to four. The handset again reported zero errors or drops. The scheduler warning did not recur during this run.
+
+CPU0 was 100% busy over a 30 s transfer window. The `irq/174-dwc3` thread consumed 98.7% of one CPU, falling to 0.08% over a 12 s window after transfer. CPU0 then reported 0.33% busy. The NCM service reported zero restarts. systemd was running with zero failed units, the kernel journal had no error-level entries and all five Btrfs device error counters were zero.
+
+### One-way USB traffic
+
+Four 18 s TCP transfers ran in RX, TX, TX, RX order from the phone's perspective. Receivers verified the byte pattern and acknowledged the full byte count. Rates use phone-side elapsed time.
+
+| Phone direction | Mbit/s | DWC3 IRQ thread, % of one CPU | NAS TX drop increase |
+| --- | --- | --- | --- |
+| Receive | 130.15 | 99.04 | 5 |
+| Send | 127.10 | 99.41 | 0 |
+| Send | 123.82 | 99.49 | 0 |
+| Receive | 130.68 | 99.73 | 9 |
+
+The phone's drop and error counters stayed flat in all four windows. High DWC3 CPU use occurred in both directions. The scheduler warning appeared again at 870.366 s on this boot. The NAS drop counter alone does not locate the cause.
+
+### Ten-minute mixed load
+
+Eight integer workers targeted 40% duty per CPU for 600 s. The storage checks below overlapped part of this run. Across 600 samples the busiest CPU temperature sensor had a median of 43.4 °C and peaked at 62.8 °C. Board thermistors peaked at 36.1 °C. CPU cooling states stayed at zero. The maximum CPU reading fell to 33.3 °C after 20 s of recovery.
+
+Aggregate CPU utilization was 41.36%. The battery reported 100% throughout with median current −196 mA. The watchdog countdown ranged from 15 to 29 s with 46 upward transitions, consistent with continued servicing. Forced expiry remains pending.
+
+### Storage under CPU load
+
+Read-only Btrfs scrub completed in 18 s. It covered 454,225,920 data bytes and 89,554,944 tree bytes. All error counters were zero and `no_csum` was 291. Direct reads of the first 4 GiB of `userdata` took 133.68 s (30.64 MiB/s). The SCSI `ioerr_cnt` for `sda` stayed at its initial value of 3 and `iotmo_cnt` read zero. Btrfs device statistics remained zero.
+
+| Direct read workload | Total read | With CPU load, MiB/s | After CPU load, MiB/s |
+| --- | ---: | ---: | ---: |
+| One reader, 128 KiB blocks | 128 MiB | 27.30 | 27.67 |
+| One reader, 1 MiB blocks | 256 MiB | 30.26 | 31.11 |
+| Four readers, disjoint 1 MiB blocks | 512 MiB | 32.73 | 31.87 |
+
+The controller reported two lanes, HS-G4 rate B and a 300 MHz devfreq sample under load. A repeat of the single-reader 1 MiB case after reboot returned 30.87 MiB/s. The throughput limit persisted across load, concurrency and reboot with strict IOMMU invalidation.
+
+### UFS frequency comparison
+
+One reader opened `userdata` (`/dev/sda35`) with `O_RDONLY | O_DIRECT` and read 1 MiB at a time. Each pass used the same offsets. Block statistics accounted for all requested bytes.
+
+| Offset | Length | Default minimum 37.5 MHz, MiB/s | Temporary minimum 300 MHz, MiB/s |
+| --- | ---: | ---: | ---: |
+| 0 | 64 MiB | 30.68 | 31.42 |
+| 8 GiB | 32 MiB | 31.58 | 31.47 |
+
+With `simple_ondemand`, 25 of 26 samples showed 300 MHz and two HS-G4 rate B lanes. All 26 samples at the higher minimum showed the same state. After restoring the 37.5 MHz minimum, a later idle sample showed 37.5 MHz, HS-G1 and Hibern8. The SCSI error and timeout counters stayed at 3 and 0.
+
+The WDC SDINFDK4-128G (revision 1270, UFS 3.1) reported `wb_cur_buf=0xc00`, matching the shared WriteBooster allocation. Automatic background operations were enabled. In three consecutive 16 MiB reads, `bkops_status` and `exception_event_status` went from `0x2/0x4` to `0/0` after the first pass. The next two passes still measured 29.18 and 29.85 MiB/s with both values zero at their boundaries. [Community comparisons](sources.md#ufs-and-media)
+
+## Production interface checks
+
+- **WLAN** — QCA6390 negotiated PCIe 5.0 GT/s ×1. The live address matched the saved MAC and `iw` reported power saving off while disconnected. The firmware directory contained only `board.bin` among the board files. The installed system had no iwd PSK profile.
+- **Adreno** — The MSM driver exposed `renderD128` with `separate_gpu_kms=Y`. The first `DRM_IOCTL_MSM_GET_PARAM` returned `ENXIO`. The kernel reported SQE version 0x093 against a minimum of 0x095. The installed GMU and signed ZAP matched the selected files. After the authorized SQE update and normal reboot, the installed file matched upstream 0x112 byte for byte. The same DRM query returned GPU ID 650, chip ID `0x06050002` and a 670 MHz maximum. The kernel loaded GMU v2.1.8 and runtime PM reached `suspended`.
+- **Venus** — The decoder enumerated H.264, VP8, VP9, HEVC and MPEG-2 input. After selecting 3840×2160 HEVC, the decoder initially advertised NV12 and Q08C. Requesting DMABUF input slots initialized the HEVC session and added P010. `TRY_FMT` then returned P010 at 3840×2176. The encoder offered NV12 input and H.264, VP8 and HEVC output.
+- **ADSP and CDSP** — Both remote processors reported `running`, each advertised FastRPC over GLINK, and `/dev/fastrpc-adsp`, `/dev/fastrpc-cdsp` and `/dev/fastrpc-cdsp-secure` appeared. Linux assigned the 8 MiB non-reusable ADSP heap at `0xff800000–0xffffffff` and warned about the DMA range. On 7.3.8, `fastrpc_rpmsg_probe` attaches reserved memory before setting the 32-bit DMA mask.
+
+The SQE update required one file in `/usr/lib/firmware/qcom/`. Following the restart, the boot ID changed, SSH accepted the existing key, B retained `retry=7 successful=1` and the Btrfs UUID matched. Both DSPs were running. The kernel journal had no error-level messages and systemd had zero failed units.
+
+## P1 workloads on Linux 7.3.8
+
+On 2026-12-12 the installed system ran the following checks over USB SSH. Temporary test programs and graphics packages ran from tmpfs.
+
+### Wi-Fi station discovery
+
+With the original configuration, iwd 3.12 logged `Cannot assign requested address` while bringing up the interface. Networkd subsequently reported the link up and a direct `iw` scan worked, but `iwctl` listed no station. After restoring the managed interface and setting `DefaultInterface=ath11k_pci`, restarting iwd preserved the interface index and the provisioned MAC. The persistent configuration matched the [board overlay](../overlay/etc/iwd/main.conf). An iwd scan found 2.4 and 5 GHz access points.
+
+- **Association** — Interactive `iwctl` passphrase entry aborted before authentication. With a root-only iwd profile, the station joined a WPA2-Personal network at 5200 MHz. `iw` reported 80 MHz HE with two spatial streams. Networkd acquired an IPv4 lease and default route. DNS queries used `wlan0` and timesyncd synchronized the system clock.
+- **Reconnect** — Switching the device off through iwd removed the association and IPv4 default route. Switching it on restored both automatically on the same frequency. The live MAC matched the provisioned address and power saving was off before and after the cycle. USB SSH stayed available.
+- **Persistent profile** — With a root-owned mode `0600` profile and autoconnect enabled, restarting iwd alone brought the station online at 5280 MHz. DHCP, uncached DNS, time synchronization and SSH via the NAS LAN were available. After a normal reboot, the station rejoined at 5280 MHz, acquired an IPv6 default route on `wlan0` and accepted direct SSH.
+- **Traffic** — Before and after reconnect, all ten gateway probes succeeded, HTTPS to `archlinux.org` returned HTTP 200 and an SSH session to the wireless address echoed 4 MiB byte for byte. The NAS used its Ethernet interface to reach the handset, and the client verified the existing SSH host key. The laptop's initial connection to the private IPv4 address closed before login.
+- **Direct SSH** — The laptop later authenticated directly to the handset's public IPv6 address on TCP 22233 using ML-DSA-44 + Ed25519. The NAS updated the wildcard AAAA record using the shared /64 prefix and the handset's interface identifier. The handset also accepted USB SSH from the NAS on 22233. These port and firewall settings apply to this deployment.
+- **Repository access** — The configured Arch Linux ARM mirror served the full `aarch64/core/core.db` request after reconnect. HTTPS to the separate `archlinuxarm.org` website timed out on both the phone and the NAS.
+
+### Server userspace
+
+On the installed Arch Linux ARM system, removing redundant networking, editor and initramfs packages and their unused dependencies freed 49.41 MiB. Pacman reported 155 installed packages, no orphans and a clean dependency database. Systemd reported `running` with zero failed units.
+
+Docker Engine 29.10.1 used overlayfs and cgroup v2. The daemon pulled the ARM64 OpenList v4.2.9 image through a NAS proxy. Compose 5.8.1 ran it as UID 1001 on the default bridge with a read-only container filesystem, a writable Btrfs bind mount and a loopback-only published port. Container DNS and direct HTTPS egress worked. The web UI returned HTTP 200 over an SSH tunnel. An authenticated listing of a temporary cloud mount succeeded before and after a container restart. Guest access returned 401. After removal, both the API and SQLite reported zero configured mounts. Docker, OpenList and Caddy started automatically after a normal reboot. The public HTTPS endpoint returned 200.
+
+### HTTPS
+
+The handset generated an independent P-384 key and obtained a Let's Encrypt wildcard certificate using DNS-01. The NAS published the temporary TXT challenge. Caddy 2.11.7 loaded the handset certificate and key through systemd credentials. External TLS 1.3 checks verified both wildcard hostnames and confirmed distinct public keys. These settings belong to the installed system.
+
+Caddy proxies the OpenList hostname to the loopback-only container port. The public HTML and JavaScript returned 200 over HTTPS. Guest directory listing returned 401 and two other wildcard hostnames returned 404. The initial admin credentials had become stale, so authenticated web access remains unverified. The reload command lacked `CREDENTIALS_DIRECTORY` in its environment. Using the absolute credential paths under `/run/credentials/caddy.service/` allowed the configuration to reload without restarting Caddy.
+
+### Adreno rendering
+
+Fifteen Arch Linux ARM packages passed signature verification against the distribution keyring. A GBM/EGL context on `renderD128` reported `FD650`, OpenGL ES 3.2 and Mesa 26.3.1. A fragment shader generated a phase-dependent RGBA pattern in 16 offscreen 256×256 frames. Readback matched all 1,048,576 pixels. Runtime PM returned to `suspended` after close.
+
+### Venus and DMA-BUF
+
+- **Decode** — A six-frame 3840×2160 HEVC Main 10 clip triggered a V4L2 source-change event. The decoder returned P010 at 3840×2176 with a 7,680-byte stride. All 12 sampled 10-bit luma values matched the generated pattern.
+- **Encode** — Six NV12 frames per run produced H.264 High at 1920×1080 and HEVC Main at 3840×2160. Without a crop selection, the encoded heights were 1088 and 2176. With `VIDIOC_S_SELECTION` on the encoder input, FFprobe confirmed the intended visible dimensions. FFmpeg on the laptop decoded both streams and the six frame means followed the input luma ramp.
+- **Buffer exchange** — The decoder exported six P010 capture buffers with `VIDIOC_EXPBUF`. Adreno imported the luma planes as R16 via EGL, downsampled them and wrote a linear R8 allocation laid out as 1920×1088 NV12 with neutral chroma. After `glFinish`, the encoder imported the six GBM buffers through `V4L2_MEMORY_DMABUF` and produced 1920×1080 H.264. The laptop decoded all six frames. Maximum absolute error across 12 sampled luma values was two 8-bit levels. This sequential grayscale run leaves chroma conversion, HDR tone mapping and sustained concurrent throughput open.
+
+Two faults limit acceptance. During the initial 1280×720 H.264 run the harness received six packets, waited for another and issued `V4L2_ENC_CMD_STOP`. The drain timed out. An SMMU translation fault on Venus SID `0x2100` and a firmware exception appeared at 822.67 s. HFI recovered at 825.80 s. Later runs stopped after six packets and used `STREAMOFF`. The drain failure needs separate investigation.
+
+Both 4K HEVC encode runs reported a 366 MHz clock request that rounded to 507 MHz, above the 444 MHz maximum in the SM8250 Venus OPP table. The kernel returned `-ERANGE`. The subsequent grayscale pipeline added no kernel warnings during its run.
+
+### FastRPC
+
+Separate `FASTRPC_IOCTL_GET_DSP_INFO` calls on `/dev/fastrpc-adsp` and `/dev/fastrpc-cdsp` returned distinct capability data. Attribute 6 returned 52326 and 36710 respectively. Linux caches the capability array after the initial query per channel. Both remote processors remained running. Signed ADSP and unsigned CDSP application workloads and restart behavior remain pending.
+
 ## Remaining follow-ups
 
-1. **Remote slot-B verification of new build**: Verify `cpu7` reaches `3187200` kHz (`cpu7_opp22`), verify `dr_mode = "peripheral"` VBUS gadget attach, verify `ramoops@b0000000` (`max-reason = <5>`, `LOG_BUF_SHIFT=18`) binding and warm-reset retention, and verify reading `/wlan_mac.bin` from read-only `persist` (`CONFIG_EXT4_FS=y`).
-2. **Wi-Fi and accelerators**: Validate `wlan0` 5 GHz association with provisioned MAC, and validate GPU (`adreno`), VPU (`venus`), and DSP (`adsp`/`cdsp`) separately. [Accelerator acceptance](../acceleration.md#first-hardware-checks)
+1. Verify cold-start and delayed USB attachment, adapter removal and restoration, clean power-off and watchdog reset. Measure longer thermal and battery behavior on the intended production supply.
+2. Investigate CPU0 saturation, NAS TX drops and scheduler latency during sustained USB traffic.
+3. Repeat the direct SSH check after a prefix change.
+4. Investigate Venus drain and clock errors before sustained media runs. Check HDR processing and DSP application domains. [Accelerator acceptance](../acceleration.md#first-hardware-checks)

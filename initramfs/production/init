@@ -52,13 +52,13 @@ read -r cmdline < /proc/cmdline
 set -f
 for arg in $cmdline; do
     case "$arg" in
-        "$device.root=PARTLABEL="*) root_label=${arg#*PARTLABEL=} ;;
+        "$device.rootdev=PARTLABEL="*) root_label=${arg#*PARTLABEL=} ;;
         "$device.rootsubvol="*) rootsubvol=${arg#*=} ;;
         "$device.rescue=1") rescue=1 ;;
     esac
 done
 set +f
-[ -n "$root_label" ] || fail "missing $device.root=PARTLABEL=..."
+[ -n "$root_label" ] || fail "missing $device.rootdev=PARTLABEL=..."
 [ -n "$rootsubvol" ] || fail "missing $device.rootsubvol"
 
 rootdev=""
