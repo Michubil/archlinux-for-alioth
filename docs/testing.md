@@ -21,13 +21,15 @@ Run the [static checks](../scripts/check-project) from the repository root on Ar
 ```bash
 sudo pacman -S --needed actionlint python ruff shellcheck systemd
 ./scripts/check-project alioth
-python3 -B -m unittest discover -s scripts/tests
+ruff check --isolated --no-cache --target-version py314 scripts/tests devices/alioth/check-rootfs.py
+python3.14 -B -m unittest discover -s scripts/tests
 ```
 
 - Actionlint checks workflows. ShellCheck reports failures at `info` and above, including sourced libraries in the context of their callers. Ruff checks Python syntax, imports, common bug patterns and return paths. Host entry points under `scripts/` must be executable.
 - The checker verifies device metadata, boot arguments, required initramfs inputs and the shared [device list](../initramfs/devices.list). Firmware manifests require two relative paths per line, LF endings and unique destinations across both manifests and the signed regulatory database.
 - The checker validates the 4 KiB sector setting, four Btrfs mounts with `x-systemd.growfs` on `/`, INI syntax and the address of `debug0` across profiles. It stages both overlays and the board tools in a temporary root through the [production installer](../scripts/lib/rootfs), enables the services listed in [rootfs.conf](../devices/alioth/rootfs.conf) and runs `systemd-analyze verify`.
 - Both packers and CI use [boot_cmdline](../scripts/lib/boot-args) to check PID 1 and console order (`tty0` then `ttyGS0` for RAM, `ttynull` for production). The RAM profile requires `reboot=warm` for [Ramoops retention](../devices/alioth/research/target-unit.md#startup-and-recovery). Keep `--` out of the packaged line so Linux parses arguments appended by ABL. The production image passes the root partition via `alioth.rootdev`.
+- [Alioth rootfs checks](../devices/alioth/check-rootfs.py) require `DefaultInterface=ath11k_pci` in the staged iwd configuration. The production builder reads the installed A650 SQE header and requires version `0x095` or newer. CI uses eight-byte header samples for the version comparison. Verify [station discovery](../devices/alioth/research/target-unit.md#wi-fi-station-discovery) and GPU initialization on the handset.
 
 ### Kernel and image checks
 

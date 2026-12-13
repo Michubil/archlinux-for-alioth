@@ -5,7 +5,7 @@ from pathlib import Path
 PROJECT = Path(__file__).resolve().parents[2]
 
 
-def validate(profile, cmdline):
+def validate(profile: str, cmdline: str) -> subprocess.CompletedProcess[str]:
     script = """
         device_dir=devices/alioth
         source scripts/lib/image-inputs
@@ -17,12 +17,15 @@ def validate(profile, cmdline):
     """
     return subprocess.run(
         ["bash", "-eu", "-c", script, "boot-args", profile, cmdline],
-        cwd=PROJECT, capture_output=True, text=True,
+        cwd=PROJECT,
+        check=False,
+        capture_output=True,
+        text=True,
     )
 
 
 class BootArgumentsTest(unittest.TestCase):
-    def test_ram_requires_warm_reset(self):
+    def test_ram_requires_warm_reset(self) -> None:
         # The original RAM boot used the cold reset default and lost pstore.
         original = "rdinit=/sbin/bringup-init console=tty0 console=ttyGS0 loglevel=7"
         for reboot in ("", " reboot=cold", " reboot=warm reboot=cold"):
@@ -35,7 +38,7 @@ class BootArgumentsTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), valid)
 
-    def test_production_leaves_slot_detection_to_abl(self):
+    def test_production_leaves_slot_detection_to_abl(self) -> None:
         original = "rdinit=/init console=ttynull alioth.root=PARTLABEL=userdata alioth.rootsubvol=@ loglevel=5"
         result = validate("production", original)
         self.assertNotEqual(result.returncode, 0)
@@ -45,7 +48,7 @@ class BootArgumentsTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), valid)
 
-    def test_init_arguments_cannot_supply_the_kernel_console(self):
+    def test_init_arguments_cannot_supply_the_kernel_console(self) -> None:
         result = validate(
             "production", "rdinit=/init -- console=ttynull alioth.rootdev=PARTLABEL=userdata alioth.rootsubvol=@"
         )

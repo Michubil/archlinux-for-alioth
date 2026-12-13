@@ -1,0 +1,63 @@
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+PROJECT = Path(__file__).resolve().parents[2]
+BOARD = PROJECT / "devices/alioth"
+
+
+class RootfsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (PROJECT / "rootfs").copy(base / "rootfs")
+        (base / "devices").mkdir()
+        self.board = BOARD.copy(base / "devices/alioth")
+        self.root = base / "target"
+        self.sqe = self.root / "usr/lib/firmware/qcom/a650_sqe.fw"
+        self.sqe.parent.mkdir(parents=True)
+        # First eight bytes of the upstream SQE file, enough to read the version.
+        self.sqe.write_bytes(bytes.fromhex("00000000 12d16d01"))
+
+    def stage(self) -> subprocess.CompletedProcess[str]:
+        script = """
+            project=$PWD
+            device_dir=$1
+            source scripts/lib/image-inputs
+            source scripts/lib/rootfs
+            source "$device_dir/boot.conf"
+            source "$device_dir/rootfs.conf"
+            stage_rootfs_files "$2" --check-firmware
+        """
+        return subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", script, "stage", self.board, self.root],
+            cwd=PROJECT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+    def test_current_board_inputs(self) -> None:
+        result = self.stage()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_iwd_must_keep_the_factory_interface(self) -> None:
+        config = self.board / "overlay/etc/iwd/main.conf"
+        old_config = config.read_text(encoding="utf-8").replace("DefaultInterface=ath11k_pci\n", "")
+        config.write_text(old_config, encoding="utf-8")
+        result = self.stage()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("DefaultInterface=ath11k_pci", result.stderr)
+
+    def test_reject_stock_sqe(self) -> None:
+        self.sqe.write_bytes(bytes.fromhex("00000000 93d06d01"))
+        result = self.stage()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("0x093", result.stderr)
+        self.assertIn("0x095", result.stderr)
+
+    def test_require_installed_sqe(self) -> None:
+        self.sqe.unlink()
+        result = self.stage()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("a650_sqe.fw", result.stderr)

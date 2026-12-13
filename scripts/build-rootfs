@@ -49,7 +49,7 @@ public_key=$(read_ssh_public_key "$ssh_key_file")
 [[ $EUID -eq 0 ]] || die 'Run as root (e.g. via sudo) to create Btrfs subvolumes and preserve ownership'
 [[ $size_mib =~ ^[1-9][0-9]*$ && $size_mib -ge 2048 ]] || die '--size-mib must be an integer >= 2048'
 
-for tool in bsdtar mkfs.btrfs btrfs losetup mount umount truncate curl md5sum flock systemctl chroot python3; do
+for tool in bsdtar mkfs.btrfs btrfs losetup mount umount truncate curl md5sum flock systemctl chroot python3.14; do
     command -v "$tool" >/dev/null || die "Required host tool missing: $tool"
 done
 
@@ -164,7 +164,7 @@ cp -a "$output/modules/lib/modules/$kernel_release/." "$mnt/usr/lib/modules/$ker
 install_wlan_firmware "$mnt/usr/lib/firmware"
 install_firmware_manifest "$ROOTFS_ACCELERATOR_MANIFEST" "$project/sources/reference" "$mnt/usr/lib/firmware"
 
-stage_rootfs_files "$mnt"
+stage_rootfs_files "$mnt" --check-firmware
 
 printf '%s\n' "$hostname" > "$mnt/etc/hostname"
 

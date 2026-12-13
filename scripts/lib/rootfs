@@ -1,12 +1,14 @@
 # Stage the same validated board files and tools in the CI root and the production image.
 stage_rootfs_files() {
     local root=$1
+    shift
     sh -n "$device_dir/$BOOT_USB_CONFIG"
     # shellcheck source=/dev/null
     source "$device_dir/$BOOT_USB_CONFIG"
     [[ -n $USB_UDC && -n $USB_PRODUCT && -n $USB_NCM_HOST_MAC && -n $USB_NCM_DEV_MAC &&
        $USB_NCM_HOST_MAC != "$USB_NCM_DEV_MAC" ]] || die "Invalid USB gadget settings"
-    python3 "$project/scripts/check-image-inputs" "$device_dir" "$BOOT_WLAN_MANIFEST" "$BOOT_WLAN_TARGET" \
+    python3.14 "$project/scripts/check-image-inputs" "$device_dir" "$BOOT_WLAN_MANIFEST" "$BOOT_WLAN_TARGET" \
         "$ROOTFS_ACCELERATOR_MANIFEST" --wlan-source "$BOOT_WLAN_SOURCE" \
-        --usb-address "$USB_NCM_ADDRESS" --stage-root "$root"
+        --usb-address "$USB_NCM_ADDRESS" --stage-root "$root" || return
+    python3.14 "$device_dir/check-rootfs.py" "$root" "$@"
 }
