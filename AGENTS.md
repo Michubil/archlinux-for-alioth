@@ -6,6 +6,12 @@
 - Run official Arch Linux ARM natively on AArch64. Exclude Android kernels and containers, compatibility layers, chroot and proot from the target runtime. Native Linux services may use Docker.
 - Use Wi-Fi as the primary production network. Keep startup and core services independent of NAS.
 
+## Version control
+
+- Use Jujutsu for changes in the colocated project root. Review `jj status`, `jj diff` and `jj log` before committing. Keep independent fixes separate with `jj split` or `jj commit` with explicit paths. Most jj commands snapshot new files, so keep private inputs and build outputs in ignored paths.
+- For work on `main`, check the finished change after `jj commit` and advance the bookmark with `jj bookmark set main -r @-`. Review `jj git push --dry-run --remote origin --bookmark main` before an authorized push. Treat `main@origin` and its ancestors as published history.
+- Use native Git for the independent Linux checkout in `sources/linux/`, its Kbuild worktree in `out/` and CI. Run project-level jj commands from the project root.
+
 ## Hardware access
 
 - Direct and NAS-mediated phone access requires explicit authorization. Limit each hardware phase to the approved operations (read-only inspection, boot tests, reboots, flashing or partition changes).
