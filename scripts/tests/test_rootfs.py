@@ -41,6 +41,28 @@ class RootfsTest(unittest.TestCase):
         result = self.stage()
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_nas_mount_must_allow_offline_boot(self) -> None:
+        fstab = self.board / "overlay/etc/fstab"
+        original = fstab.read_text(encoding="utf-8")
+        mount = "nas:/data /mnt/data nfs4"
+        fstab.write_text(f"{original}{mount} defaults 0 0\n", encoding="utf-8")
+        result = self.stage()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("noauto", result.stderr)
+        fstab.write_text(f"{original}{mount} noauto 0 0\n", encoding="utf-8")
+        result = self.stage()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_usb_debug_can_start_without_carrier(self) -> None:
+        network = self.board / "overlay/etc/systemd/network/30-usb-debug.network"
+        original = network.read_text(encoding="utf-8")
+        for setting in ("RequiredForOnline=no", "ConfigureWithoutCarrier=yes"):
+            with self.subTest(setting=setting):
+                network.write_text(original.replace(setting, ""), encoding="utf-8")
+                result = self.stage()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(setting, result.stderr)
+
     def test_iwd_must_keep_the_factory_interface(self) -> None:
         config = self.board / "overlay/etc/iwd/main.conf"
         old_config = config.read_text(encoding="utf-8").replace("DefaultInterface=ath11k_pci\n", "")
