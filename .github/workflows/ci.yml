@@ -52,13 +52,8 @@ jobs:
           printf 'kernel=%s\n' "$kernel" >> "$GITHUB_OUTPUT"
           printf 'Kernel builds requested: %s\n' "$kernel" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Check scripts, workflow, image inputs and systemd units
+      - name: Check scripts, workflow, image regressions and systemd units
         run: ./scripts/check-project alioth
-
-      - name: Run host-side image regression tests
-        run: |
-          ruff check --isolated --no-cache --target-version py314 scripts/tests devices/alioth/check-rootfs.py
-          python3.14 -B -m unittest discover -s scripts/tests
 
   kernel:
     name: Alioth kernel (${{ matrix.profile }})
@@ -138,10 +133,10 @@ jobs:
 
       - name: Install Devicetree validation tools
         run: |
-          uv venv --python /usr/bin/python3 out/toolchain/dtschema
-          uv pip install --python out/toolchain/dtschema/bin/python dtschema==2026.9 \
+          uv venv --python /usr/bin/python3.14 out/toolchain/dtschema-3.14
+          uv pip install --python out/toolchain/dtschema-3.14/bin/python dtschema==2026.9 \
             2>&1 | tee "$RUNNER_TEMP/dtschema.log"
-          printf '%s\n' "$PWD/out/toolchain/dtschema/bin" >> "$GITHUB_PATH"
+          printf '%s\n' "$PWD/out/toolchain/dtschema-3.14/bin" >> "$GITHUB_PATH"
 
       - name: Restore ccache
         id: ccache

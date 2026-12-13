@@ -48,7 +48,7 @@ for file in scripts/* "$device_dir"/tools/* initramfs/*/*; do
     case $(head -n1 "$file") in
         '#!/usr/bin/env bash'|'#!/bin/bash') bash -n "$file" ;;
         '#!/bin/sh') sh -n "$file" ;;
-        '#!/usr/bin/env python3')
+        '#!/usr/bin/env python3.14'|'#!/usr/bin/env python3')
             python_files+=("$file")
             continue
             ;;
@@ -57,7 +57,8 @@ for file in scripts/* "$device_dir"/tools/* initramfs/*/*; do
     shell_files+=("$file")
 done
 
-ruff check --isolated --no-cache --target-version py311 \
+python_files+=(scripts/tests "$device_dir/check-rootfs.py")
+ruff check --isolated --no-cache --target-version py314 \
     --select E4,E7,E9,F,I,B,UP,PLE,RET,RUF "${python_files[@]}"
 
 # Analyze sourced libraries with the variables supplied by each entry point.
@@ -71,3 +72,5 @@ install -Dm644 -t "$unit_root/usr/lib/systemd/system" /usr/lib/systemd/system/*.
 systemctl --root="$unit_root" --no-reload --quiet enable "${ROOTFS_SERVICES[@]}"
 systemd-analyze verify --root="$unit_root" --man=no --generators=no --recursive-errors=no \
     "${units[@]##*/}"
+
+python3.14 -B -m unittest discover -s scripts/tests

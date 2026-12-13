@@ -45,6 +45,7 @@
 
 | Rule | Enforcement |
 | --- | --- |
+| Use Python 3.14 for host scripts, tests and DT validation. | [check-project](scripts/check-project) runs Ruff with `py314` and the regression suite with `python3.14`. [CI](.github/workflows/ci.yml) uses the same command and creates the DT schema environment with Python 3.14. |
 | Keep PID 1, consoles and the RAM profile's warm reset in `boot.conf`. Leave `root=` and the slot suffix to ABL. | Both packers and [check-project](scripts/check-project) use [boot_cmdline](scripts/lib/boot-args). [Regression tests](scripts/tests/test_boot_args.py) cover warm reset and ABL argument handling. |
 | Give each installed file one owner. Keep fstab, iwd and the USB debug network in the board overlay. | [rootfs_files and check_server](scripts/check-image-inputs) validate the installation plan shared by [CI and the rootfs builder](scripts/lib/rootfs). |
 | Preserve the existing ath11k station and ship A650 SQE compatible with the pinned driver. | [Board checks](devices/alioth/check-rootfs.py) read the staged iwd configuration and the installed firmware header. [Host tests](scripts/tests/test_rootfs.py) exercise the historical failures. |

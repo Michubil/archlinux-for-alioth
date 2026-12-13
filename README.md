@@ -20,19 +20,19 @@ P0 待验证 USB 冷启动与延迟接入、外部供电拔插、正常关机、
 
 ## 构建内核
 
-在 Arch Linux x86_64 宿主机的项目根目录执行。首次准备时安装依赖、克隆官方 Linux Stable 并创建 DT schema 环境。已有 `sources/linux/` 时复用该仓库。
+在 Arch Linux x86_64 宿主机的项目根目录执行。构建和检查脚本使用 Python 3.14。首次准备时安装依赖、克隆官方 Linux Stable 并创建 DT schema 环境。已有 `sources/linux/` 时复用该仓库。
 
 ```bash
 sudo pacman -S --needed base-devel git extra/clang extra/llvm extra/lld extra/bc kmod openssl python uv swig
 git clone https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git sources/linux
-uv venv --python /usr/bin/python3 out/toolchain/dtschema
-uv pip install --python out/toolchain/dtschema/bin/python dtschema==2026.9
+uv venv --python /usr/bin/python3.14 out/toolchain/dtschema-3.14
+uv pip install --python out/toolchain/dtschema-3.14/bin/python dtschema==2026.9
 ```
 
 每个新终端先设置 `PATH`，再按需构建对应的内核或直接进入下方镜像流程。
 
 ```bash
-export PATH="$PWD/out/toolchain/dtschema/bin:$PATH"
+export PATH="$PWD/out/toolchain/dtschema-3.14/bin:$PATH"
 ./scripts/build-kernel alioth bringup
 ./scripts/build-kernel alioth production
 ```

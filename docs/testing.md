@@ -16,13 +16,11 @@ Each profile verifies the Linux Stable commit after fetching or restoring the ba
 
 ## Local host checks
 
-Run the [static checks](../scripts/check-project) from the repository root on Arch Linux.
+Run the [static checks and regression tests](../scripts/check-project) from the repository root on Arch Linux with Python 3.14.
 
 ```bash
 sudo pacman -S --needed actionlint python ruff shellcheck systemd
 ./scripts/check-project alioth
-ruff check --isolated --no-cache --target-version py314 scripts/tests devices/alioth/check-rootfs.py
-python3.14 -B -m unittest discover -s scripts/tests
 ```
 
 - Actionlint checks workflows. ShellCheck reports failures at `info` and above, including sourced libraries in the context of their callers. Ruff checks Python syntax, imports, common bug patterns and return paths. Host entry points under `scripts/` must be executable.

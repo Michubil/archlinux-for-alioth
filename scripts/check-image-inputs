@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env python3.14
 """Validate tracked image inputs and optionally stage the checked rootfs files."""
 
 import argparse

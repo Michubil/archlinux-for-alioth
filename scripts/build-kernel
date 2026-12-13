@@ -67,7 +67,7 @@ source "$project/scripts/lib/kernel-build-state"
 
 for tool in git flock gzip make clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy \
     llvm-objdump llvm-readelf llvm-strip bc bison flex pkg-config depmod \
-    python3 dt-mk-schema dt-validate; do
+    python3.14 dt-mk-schema dt-validate; do
     command -v "$tool" >/dev/null || die "Required build tool missing: $tool"
 done
 if [[ ${CCACHE:-0} == 1 ]]; then
@@ -148,7 +148,7 @@ build() {
     run "${kbuild_make[@]}" "$KERNEL_DTB"
     run dt-mk-schema -j -o "$state_stage/processed-schema.json" "$kernel_source/Documentation/devicetree/bindings"
     local dtb=$kbuild/arch/arm64/boot/dts/$KERNEL_DTB
-    run python3 "$project/scripts/check-kernel-dtb" "$dtb" \
+    run python3.14 "$project/scripts/check-kernel-dtb" "$dtb" \
         "$state_stage/processed-schema.json" "${KERNEL_DTB_COMPATIBLE[@]}" \
         --requirements "$device_dir/$KERNEL_DTB_REQUIREMENTS" \
         --require-schema "${KERNEL_DTB_REQUIRED_SCHEMAS[@]}"
