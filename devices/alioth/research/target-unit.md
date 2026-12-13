@@ -374,6 +374,19 @@ On 2026-12-13–14, the installed `7.3.8-alioth-production` kernel exposed no WL
 
 The first run ended at an RX link rate of 960.7 Mbit/s and the others at 1200.9 Mbit/s. All used 5200 MHz with power saving off. RX errors did not increase. The kernel log already contained one transmit queue flush failure before testing. No further matching errors or SMMU faults appeared during the comparison. The [helper](../tools/alioth-wlan-rx) ran with batching already active in the 160 MiB split run. All ten IRQs returned to their initial requested and effective masks of `0-7` after the comparison.
 
+### Wi-Fi LAN throughput
+
+On 2026-12-14, the NAS used gigabit full-duplex Ethernet (MTU 1480) and the K40 used `wlan0` (MTU 1500) on the same IPv4 subnet. The operator reported a distance of 10 cm from the router. The handset retained DMA-FQ with no RPS controls. Each endpoint ran Python TCP sockets with 256 KiB buffers in userspace, one thread per stream and no file I/O. Each sender ran for eight seconds. Throughput uses verified payload bytes and handset wall time including the final drain and byte-count exchange. Each case ran once.
+
+| K40 direction | Streams | Default IRQs (Mbit/s) | Split IRQs (Mbit/s) | CPU0 softirq, default (%) | CPU4 / CPU5 softirq, split (%) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Receive | 1 | 478.6 | 538.5 | 99.6 | 0.5 / 99.0 |
+| Receive | 10 | 291.0 | 394.4 | 99.5 | 6.1 / 98.3 |
+| Send | 1 | 676.0 | 732.6 | 83.7 | 22.4 / 0.1 |
+| Send | 10 | 281.2 | 543.4 | 99.5 | 66.9 / 99.9 |
+
+All eight samples ended at 1200.9 Mbit/s in both directions. During the split ten-stream receive run, CPU5 recorded 4,571 `NET_RX` events and CPU6 recorded one. These counters measure softirq activity and cannot establish packet counts per hardware ring. The two receive runs with split IRQs had no handset RX drops. The NAS interface RX drop counter rose by 21 over the measurement window. Neither endpoint recorded interface errors. The temporary listeners and firewall exception were removed and all ten IRQ affinities returned to `0-7`.
+
 ### Server userspace
 
 On the installed Arch Linux ARM system, removing redundant networking, editor and initramfs packages and their unused dependencies freed 49.41 MiB. Pacman reported 155 installed packages, no orphans and a clean dependency database. Systemd reported `running` with zero failed units.
