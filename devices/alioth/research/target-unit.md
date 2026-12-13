@@ -379,5 +379,6 @@ Separate `FASTRPC_IOCTL_GET_DSP_INFO` calls on `/dev/fastrpc-adsp` and `/dev/fas
 
 1. Verify cold-start and delayed USB attachment, adapter removal and restoration, clean power-off and watchdog reset. Measure longer thermal and battery behavior on the intended production supply.
 2. Investigate NAS TX drops and check scheduler latency under longer mixed USB and CPU loads.
-3. Repeat the direct SSH check after a prefix change.
-4. Investigate Venus drain and clock errors before sustained media runs. Check HDR processing and DSP application domains. [Accelerator acceptance](../acceleration.md#first-hardware-checks)
+3. Repeat direct SSH after an IPv6 prefix change and check PCIe ASPM during sustained Wi-Fi traffic.
+4. Investigate Venus drain faults and 4K HEVC clock errors before sustained media runs. Check chroma, color metadata, HDR-to-SDR conversion and synchronization during pipelined operation.
+5. Verify native application calls on the required DSP process domains, IOMMU assignment and restart behavior. [P1 acceptance](../../../docs/testing.md#functional-hardware)

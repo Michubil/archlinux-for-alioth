@@ -1,6 +1,6 @@
 # Redmi K40 hardware and Linux coverage
 
-The sole target is the China `M2012K11AC` with Snapdragon 870 (SM8250 v2.1), 8 GB LPDDR5, 128 GB UFS (`WDC SDINFDK4-128G`), QCA6390 WLAN (`17cb:1101` / `17cb:0108`), a 4520 mAh battery and `OS1.0.3.0.TKHCNXM` firmware. The [slot B retest](target-unit.md#slot-b-retest-on-linux-738) covers RAM boot, USB and warm-reset recovery. Run remaining P0 stability checks and P1 workloads on the installed Arch Linux ARM system.
+The sole target is the China `M2012K11AC` with Snapdragon 870 (SM8250 v2.1), 8 GB LPDDR5, 128 GB UFS (`WDC SDINFDK4-128G`), QCA6390 WLAN (`17cb:1101` / `17cb:0108`), a 4520 mAh battery and `OS1.0.3.0.TKHCNXM` firmware. The [slot B retest](target-unit.md#slot-b-retest-on-linux-738) covers RAM boot, USB and warm-reset recovery.
 
 [Board support](../README.md) · [Target unit capture](target-unit.md) · [Acceptance criteria](../../../docs/testing.md#device-acceptance) · [Stock evidence](vendor.md) · [Source revisions](sources.md)
 
@@ -31,7 +31,7 @@ The sole target is the China `M2012K11AC` with Snapdragon 870 (SM8250 v2.1), 8 G
 
 ## P1 Wi-Fi
 
-QCA6390 PCIe trained at Gen2 x1. The [WLAN manifest](../firmware/qca6390-k11a.files) stages `amss.bin`, `m3.bin` and `bd_k11a.elf` renamed to `board.bin`. On the first boot, `ath11k_pci` registered `wlan0` with an all-zero MAC. The [production system](target-unit.md#wi-fi-station-discovery) applied the factory MAC, scanned both bands and reconnected automatically on 5 GHz 802.11ax after a radio power cycle. Confirm the driver's board file selection at boot.
+QCA6390 PCIe trained at Gen2 x1. On the first boot, `ath11k_pci` registered `wlan0` with an all-zero MAC. The [production system](target-unit.md#wi-fi-station-discovery) applied the factory MAC, scanned both bands and reconnected automatically on 5 GHz 802.11ax after a radio power cycle. [Board data selection](../server-hardware.md#firmware-input)
 
 ## P1 accelerators and media interfaces
 

@@ -4,9 +4,9 @@ The first successful slot B boot on the China Redmi K40 (`M2012K11AC`, `OS1.0.3.
 
 ## Boot chain and image format
 
-Verified ABL layout: AOSP header v0, 4096-byte pages, kernel offset `0x00008000`, ramdisk offset `0x02000000` (32 MiB, required to clear the ~18.5 MiB uncompressed `Image`), and tags offset `0x00000100`. The payloads are `gzip(Image)` followed by the raw `sm8250-xiaomi-alioth.dtb`, and a separate gzip `newc` initramfs. Second stage, OS version and patch level are zero, and the image is unsigned. [Device configuration](../devices/alioth/boot.conf)
+The [board configuration](../devices/alioth/boot.conf) defines the AOSP v0 header and payload offsets. The kernel payload contains `gzip(Image)` followed by the raw DTB. The separate gzip `newc` initramfs starts 32 MiB from the base so the decompressed kernel fits. The [packer](../scripts/lib/boot-image) checks the payload sizes and compares the unpacked contents.
 
-ABL supplies the live FDT, RAM banks, reservations, ramdisk extent and final command line. The image passes `rdinit=/sbin/bringup-init console=tty0 console=ttyGS0 reboot=warm loglevel=7`, giving early boot output on the panel via `simpledrm` (`tty0`) and a root shell on USB ACM (`ttyGS0`) once ConfigFS binds. On the target handset's ABL, `boot_a`/`boot_b` are 192 MiB and `max-download-size` is 768 MiB; the packer enforces a 128 MiB cap (`BOOT_MAX_BYTES`).
+ABL supplies the live FDT, RAM banks, reservations, ramdisk extent and final command line. The [RAM boot arguments](../scripts/lib/boot-args) enable early panel output via simpledrm, an ACM console after ConfigFS binds, and warm restarts for Ramoops retention.
 
 The installed Alioth ABL blocks `fastboot boot` while the active slot retains its stock DTBO. The verified path loads the kernel and initramfs from slot B, then runs entirely in RAM. The first successful boot used an erased `dtbo_b` and preserved Android on slot A. [Boot evidence](../devices/alioth/research/target-unit.md#first-mainline-bring-up-slot-b-737-alioth-bringup)
 

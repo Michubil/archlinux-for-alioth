@@ -6,17 +6,13 @@
 
 ## 当前进度
 
-2026 年 12 月 12 日，目标机从 B 槽启动 `7.3.8-alioth-production`，在本地 UFS 上运行原生 Arch Linux ARM。共享分区 `userdata` 已迁移为 Btrfs。详见[首次生产启动记录](devices/alioth/research/target-unit.md#first-production-boot-on-linux-738)。
+目标机已从 B 槽启动 `7.3.8-alioth-production`，共享分区 `userdata` 已迁移到 Btrfs。正常重启后，主备 GPT 均显示 B 槽已确认，根文件系统写入持久化和 USB SSH 登录通过。[首次生产启动](devices/alioth/research/target-unit.md#first-production-boot-on-linux-738) · [重启记录](devices/alioth/research/target-unit.md#normal-restart-after-confirmation)
 
-- **系统与存储**　四个 Btrfs 子卷已读写挂载，文件系统自动扩容到 106.30 GiB。已启用 [4 GiB Zstd 压缩交换空间](devices/alioth/research/target-unit.md#compressed-swap)。systemd 状态为 `running`，通过 NAS 的 USB NCM 网络可用密钥登录 `192.168.77.2`。
-- **B 槽已确认**　正常重启后，主、备 GPT 均显示 `retry=7 successful=1 unbootable=0`。USB SSH 登录和根分区文件持久化验证通过。[重启记录](devices/alioth/research/target-unit.md#normal-restart-after-confirmation)
-- **P0 在线验证**　CPU7 单核负载达到 3.1872 GHz。八核满载 30 秒时 CPU 最高 81°C，NAS USB 供电下电池仍在放电。USB NCM 全双工复测收发合计 346.54 Mbit/s，CPU0 占用 1.68%，两端数据校验通过。NAS 发送丢包计数仍有增加。[传输记录](devices/alioth/research/target-unit.md#ncm-interrupt-processing)
-- **存储与温控**　Btrfs 只读校验通过。UFS 启用 IOMMU 批量失效，活动频率下限设为 300 MHz，空闲可进入 Hibern8。重启复测 4 GiB 顺序直读达到 [163.21 MiB/s](devices/alioth/research/target-unit.md#ufs-active-frequency)。10 分钟混合负载期间 CPU 平均占用 41.36%，温度最高 62.8°C，30 秒看门狗持续续期。
-- **无线网络**　5 GHz Wi-Fi 6 开机自动联网、网卡开关后自动重连、DNS 和自动校时均通过。经 NAS 局域网完成两轮 SSH 数据回传校验。笔记本也已通过公网 IPv6 直接登录 K40。[无线验证记录](devices/alioth/research/target-unit.md#wi-fi-station-discovery)
-- **DSP**　ADSP 和 CDSP 分别通过 FastRPC 能力查询，应用负载待验证。
-- **图形与视频**　Adreno 650 通过 OpenGL ES 渲染回读。已用 6 帧灰阶片段验证 Venus 4K HEVC Main 10 解码、GPU 缩放、DMA-BUF 传递及 1080p H.264 编码。编码结束时的固件异常和 4K HEVC 编码调频错误仍需处理。[真机负载记录](devices/alioth/research/target-unit.md#p1-workloads-on-linux-738)
+- **网络**　5 GHz Wi-Fi 已验证自动联网和重连。USB NCM 全双工合计 346.54 Mbit/s，CPU0 占用降至 1.68%，NAS 端发送丢包计数仍有增加。[无线记录](devices/alioth/research/target-unit.md#wi-fi-station-discovery) · [USB 复测](devices/alioth/research/target-unit.md#ncm-interrupt-processing)
+- **存储与供电**　UFS 4 GiB 顺序直读达到 163.21 MiB/s，空闲时可进入 Hibern8。NAS USB 供电下全核负载仍消耗电池电量。[存储复测](devices/alioth/research/target-unit.md#ufs-active-frequency) · [温度与电流](devices/alioth/research/target-unit.md#cpu-and-thermal-measurements)
+- **硬件加速**　Adreno 渲染回读和短时灰阶视频处理通过。Venus 编码收尾及调频仍有异常。ADSP 和 CDSP 已分别完成 FastRPC 能力查询。[真机负载记录](devices/alioth/research/target-unit.md#p1-workloads-on-linux-738)
 
-P0 待验证 USB 冷启动与延迟接入、外部供电拔插、正常关机、看门狗复位，以及正式电源下的长期温度与电量变化。Wi-Fi、GPU、VPU、ADSP 和 CDSP 分别验收。详见[验收顺序](docs/testing.md#device-acceptance)。
+[待验证事项](devices/alioth/research/target-unit.md#remaining-follow-ups) · [验收顺序](docs/testing.md#device-acceptance)
 
 ## 构建内核
 
@@ -25,19 +21,17 @@ P0 待验证 USB 冷启动与延迟接入、外部供电拔插、正常关机、
 ```bash
 sudo pacman -S --needed base-devel git extra/clang extra/llvm extra/lld extra/bc kmod openssl python uv swig
 git clone https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git sources/linux
-uv venv --python /usr/bin/python3.14 out/toolchain/dtschema-3.14
-uv pip install --python out/toolchain/dtschema-3.14/bin/python dtschema==2026.9
+./scripts/prepare-dtschema
 ```
 
-每个新终端先设置 `PATH`，再按需构建对应的内核或直接进入下方镜像流程。
+构建脚本自动加载 DT schema 环境。按需选择构建配置。
 
 ```bash
-export PATH="$PWD/out/toolchain/dtschema-3.14/bin:$PATH"
 ./scripts/build-kernel alioth bringup
 ./scripts/build-kernel alioth production
 ```
 
-内核版本和对应的提交由 [device.conf](devices/alioth/device.conf) 固定。升级时同步更新系列、标签和提交 ID。构建产物位于 `out/alioth/<tag>/<profile>/`。详见[内核配置与构建指南](docs/kernel-build.md)。
+[内核配置与构建指南](docs/kernel-build.md)说明了[版本固定](devices/alioth/device.conf)、构建参数和产物目录。
 
 ## 镜像共用依赖
 
@@ -80,7 +74,7 @@ Btrfs 根镜像用于两个槽位共用的 GPT 分区 `userdata`。**写入镜�
 
 ## 验证与 CI
 
-GitHub Actions 在收到拉取请求、推送到 `main` 或手动触发时先运行静态检查。涉及内核构建的变更、手动触发或缺少可比较的提交历史时，CI 会继续并行构建 `bringup` 与 `production`。本地静态检查入口为 `./scripts/check-project alioth`。详见[检查范围和验收流程](docs/testing.md)。
+本地和 GitHub Actions 共用 `./scripts/check-project alioth`，执行静态检查和回归测试。涉及内核的改动还会触发两套配置的构建。[CI 触发条件与真机验收](docs/testing.md)
 
 ## 项目文档
 

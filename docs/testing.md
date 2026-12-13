@@ -2,38 +2,18 @@
 
 ## Continuous integration
 
-[Alioth CI](../.github/workflows/ci.yml) runs static checks on every pull request, push to `main` and manual dispatch. The workflow selects kernel builds from the change set and runs them after static checks pass.
-
-| Trigger or change | Kernel builds |
-| --- | --- |
-| Shared or device Kconfig fragments, `device.conf`, `boot.conf`, `dtb-requirements.toml`, DTS, patches, kernel builder, DTB validator, build-state library or CI workflow | `bringup` and `production` in parallel |
-| Manual dispatch or unavailable comparison history | Both profiles |
-| Push or pull request with a known base and changes limited to documentation, SSH client settings, userspace, firmware manifests or packaging scripts | Skipped |
-
-`Alioth quality gate` reports the combined result. It requires successful static checks and either a successful kernel matrix or an explicit decision to skip it. Use this check for a branch rule that requires CI before merging.
-
-Each profile verifies the Linux Stable commit after fetching or restoring the bare repository. Only `production` saves the shared source cache. Each successful profile can save its own ccache on a cache miss. The run summary shows the toolchain, source revision, DTB checks, payload sizes, build time and cache statistics. On failure, download `alioth-<profile>-diagnostics` for the available logs and resolved `.config`.
+Use the [Alioth quality gate](../.github/workflows/ci.yml) for branch protection. For kernel failures, download `alioth-<profile>-diagnostics` for the available logs and resolved `.config`.
 
 ## Local host checks
 
 Run the [static checks and regression tests](../scripts/check-project) from the repository root on Arch Linux with Python 3.14.
 
 ```bash
-sudo pacman -S --needed actionlint python ruff shellcheck systemd
+sudo pacman -S --needed actionlint lychee python ruff shellcheck systemd
 ./scripts/check-project alioth
 ```
 
-- Actionlint checks workflows. ShellCheck reports failures at `info` and above, including sourced libraries in the context of their callers. Ruff checks Python syntax, imports, common bug patterns and return paths. Host entry points under `scripts/` must be executable.
-- The checker verifies device metadata, boot arguments, required initramfs inputs and the shared [device list](../initramfs/devices.list). Firmware manifests require two relative paths per line, LF endings and unique destinations across both manifests and the signed regulatory database.
-- The checker validates the 4 KiB sector setting, four Btrfs mounts with `x-systemd.growfs` on `/`, INI syntax and the address of `debug0` across profiles. It stages both overlays and the board tools in a temporary root through the [production installer](../scripts/lib/rootfs), enables the services listed in [rootfs.conf](../devices/alioth/rootfs.conf) and runs `systemd-analyze verify`.
-- Both packers and CI use [boot_cmdline](../scripts/lib/boot-args) to check PID 1 and console order (`tty0` then `ttyGS0` for RAM, `ttynull` for production). The RAM profile requires `reboot=warm` for [Ramoops retention](../devices/alioth/research/target-unit.md#startup-and-recovery). Keep `--` out of the packaged line so Linux parses arguments appended by ABL. The production image passes the root partition via `alioth.rootdev`.
-- [Alioth rootfs checks](../devices/alioth/check-rootfs.py) require `DefaultInterface=ath11k_pci` in the staged iwd configuration. The production builder reads the installed A650 SQE header and requires version `0x095` or newer. CI uses eight-byte header samples for the version comparison. Verify [station discovery](../devices/alioth/research/target-unit.md#wi-fi-station-discovery) and GPU initialization on the handset.
-- [Rootfs regression tests](../scripts/tests/test_rootfs.py) stage the old first-boot and systemd slot callers as inert files. Both must fail the packaging check. [Manual slot confirmation](production.md#manual-slot-confirmation) requires separate on-device verification.
-
-### Kernel and image checks
-
-- **Kernel builds** enforce the [profile-specific built-ins, board properties and kernel size limits](kernel-build.md#build-checks).
-- **Full image validation** runs locally with [stock firmware and packaging tools](../README.md#镜像共用依赖). The [shared boot packer](../scripts/lib/boot-image) checks the ELF architecture, static BusyBox linkage, image size and alignment, then compares the unpacked kernel and ramdisk with the originals for both [bring-up](bringup.md) and [production](production.md).
+Host regressions use sample firmware in a temporary root. [Kernel validation](kernel-build.md#build-checks) uses the compiled outputs. Full images require [local firmware and packaging tools](../README.md#镜像共用依赖). Driver initialization and workload results require device evidence.
 
 ## Device acceptance
 
@@ -77,4 +57,4 @@ Run P1 on the installed Arch Linux ARM system after local boot and USB managemen
 | P1 VPU | Identify Venus nodes by role. Verify 4K HEVC Main 10 decode, NV12 encoder input, output dimensions and drain to end-of-stream. Check SMMU, firmware and clock errors after each workload. Verify buffer exchange and HDR conversion before claiming the combined path. |
 | P1 DSP | For ADSP and CDSP separately, verify firmware startup, GLINK, FastRPC device creation, native calls on the required domains and restart behavior. With ADSP FastRPC bound, confirm the 8 MiB heap is reserved outside CMA and check for stalls or external aborts under memory pressure and read-only UFS traffic. |
 
-Record [accelerator results](../devices/alioth/acceleration.md#first-hardware-checks) separately for each device. Check Docker without the NAS and exercise optional NAS mounts separately.
+Record GPU, VPU and DSP results separately in the [target-unit log](../devices/alioth/research/target-unit.md#p1-workloads-on-linux-738). Check Docker without the NAS and exercise optional NAS mounts separately.
