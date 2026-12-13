@@ -190,14 +190,18 @@ def inspect_or_mark(fd, slots, args):
             gpt.write()
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+def parse_args(argv):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--mark-successful", action="store_true", help="Write success and retry bits for the active slot")
     mode.add_argument("--dry-run", action="store_true", help="Verify GPT and print the planned change")
     mode.add_argument("--print-active", action="store_true", help="Print the confirmed running slot suffix")
     mode.add_argument("--status", action="store_true", help="Print both boot slot attributes")
-    args = parser.parse_args()
+    return parser.parse_args(argv)
+
+
+def main():
+    args = parse_args(sys.argv[1:])
     with open("/run/alioth-gpt.lock", "a") if args.mark_successful else nullcontext() as lock:
         if args.mark_successful:
             fcntl.flock(lock, fcntl.LOCK_EX)

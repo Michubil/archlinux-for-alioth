@@ -52,10 +52,8 @@ def rootfs_files(device_dir):
 
 
 def check_slot_confirmation(device, files):
-    # The previous first-boot script assigned the marker to a shell variable.
-    # Require an explicit read-only mode at every packaged reference.
     marker = f"{device}-mark-slot-successful"
-    read_only = r"""["']?\s+--(?:status|print-active|dry-run)\b"""
+    read_only = r"""["']?\s+--(?:status|print-active|dry-run)(?=$|[\s)"';&|<>])"""
     unqualified = re.compile(rf"{re.escape(marker)}\b(?!{read_only})")
     for target, (source, _) in files.items():
         if target == Path("usr/lib") / device / marker:

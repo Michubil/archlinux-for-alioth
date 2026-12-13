@@ -74,13 +74,18 @@ class RootfsTest(unittest.TestCase):
         self.assertIn(caller.name, result.stderr)
         self.assertIn("slot confirmation is manual", result.stderr)
 
-    def test_service_cannot_confirm_the_slot(self) -> None:
+    def test_service_requires_a_complete_read_only_slot_mode(self) -> None:
         unit = self.board / "overlay/etc/systemd/system/alioth-mark-slot.service"
-        unit.write_text(
-            "[Service]\nType=oneshot\nExecStart=/usr/lib/alioth/alioth-mark-slot-successful\n",
-            encoding="utf-8",
-        )
-        result = self.stage()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(unit.name, result.stderr)
-        self.assertIn("slot confirmation is manual", result.stderr)
+        command = "[Service]\nType=oneshot\nExecStart=/usr/lib/alioth/alioth-mark-slot-successful"
+        for args in ("", " --mark-successful", " --status-old", " --dry-run=yes"):
+            with self.subTest(args=args):
+                unit.write_text(f"{command}{args}\n", encoding="utf-8")
+                result = self.stage()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(unit.name, result.stderr)
+                self.assertIn("slot confirmation is manual", result.stderr)
+        for option in ("--status", "--dry-run", "--print-active"):
+            with self.subTest(option=option):
+                unit.write_text(f"{command} {option}\n", encoding="utf-8")
+                result = self.stage()
+                self.assertEqual(result.returncode, 0, result.stderr)
