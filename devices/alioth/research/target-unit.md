@@ -300,6 +300,21 @@ Only `1d84000.ufshc` belonged to the group. Switching it to batched IOTLB invali
 
 Reading the first 4 GiB in 1 MiB blocks took 25.55 s (160.29 MiB/s). The earlier 133.68 s run included concurrent CPU load. The SCSI error count stayed at 3 and timeouts stayed at zero during the retest. All Btrfs device error counters read zero. Write performance remains unmeasured.
 
+### UFS active frequency
+
+With DMA-FQ enabled on 2026-12-13, the Qualcomm `simple_ondemand` policy could leave synchronous reads at HS-G1. Linux 7.3.8 samples UFS busy time every 60 ms with a 70% upshift threshold. In a G1 run, the UFS monitor averaged 759 µs per 128 KiB request while median end-to-end latency was 1.618 ms.
+
+A CPU7 reader repeated the same read-only direct workloads on `userdata` in six passes. Before each pass, the maximum was briefly lowered to 37.5 MHz, then restored to 300 MHz before applying the selected minimum. The table shows MiB/s in run order for each policy. The 128 and 512 KiB workloads each read 128 MiB, followed by 256 MiB in 1 MiB blocks.
+
+| Minimum | 128 KiB | 512 KiB | 1 MiB |
+| --- | --- | --- | --- |
+| 37.5 MHz | 81.45, 128.14, 66.38 | 122.06, 149.83, 86.05 | 164.87, 185.64, 181.03 |
+| 300 MHz | 127.91, 128.42, 127.13 | 148.38, 149.01, 149.40 | 178.33, 185.22, 188.01 |
+
+The last 37.5 MHz pass stayed in G1 through the first two workloads. Every 1 MiB workload finished at G4. A separate trial adding an average UFS-to-DDR request of 2,915,200 or 8,388,608 kB/s showed no sustained advantage over repeated control reads. The temporary module was unloaded and removed before reboot.
+
+After reboot, the [UFS rule](../overlay/etc/udev/rules.d/80-alioth-ufs.rules) applied the 300 MHz minimum. Unpinned 128 KiB reads measured 89.79 and 100.34 MiB/s. Reading the first 4 GiB in 1 MiB blocks took 25.10 s (163.21 MiB/s), close to the previous 160.29 MiB/s. The SCSI error and timeout counters stayed at 3 and 0, and all Btrfs device error counters were zero. The idle controller reached runtime suspend and Hibern8 with clock gating enabled. After a second reboot, the first CPU7 pass measured 83.82, 127.46 and 164.55 MiB/s respectively at G4. The active power cost and sustained write throughput remain unmeasured.
+
 ## Production interface checks
 
 - **WLAN** — QCA6390 negotiated PCIe 5.0 GT/s ×1. The live address matched the saved MAC and `iw` reported power saving off while disconnected. The firmware directory contained only `board.bin` among the board files. The installed system had no iwd PSK profile.

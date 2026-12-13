@@ -60,6 +60,8 @@ Complete these checks and obtain explicit [storage migration authorization](prod
 
 Verify CPU frequency under load, sustained temperatures, adapter removal and restoration, clean shutdown and watchdog reset. Check cold-start USB attachment and sustained traffic. During authorized recovery exercises, record bootloader success and retry values, the actual fallback target and whether it can access the production filesystem.
 
+Compare read-only UFS direct reads at 128 KiB, 512 KiB and 1 MiB from the same offsets. Record the minimum frequency, link gear, throughput and changes in SCSI and Btrfs error counters. Verify runtime suspend and Hibern8 after the workload. [Frequency comparison](../devices/alioth/research/target-unit.md#ufs-active-frequency)
+
 Record the supply's input current limit and battery current alongside temperatures. For full-duplex NCM, compare payload counts, interface drops at both ends and DWC3 IRQ thread CPU time during and after transfer. Check the effective IRQ affinity and measure both CPU0 and the CPU handling DWC3. [Production measurements and pending checks](../devices/alioth/research/target-unit.md#production-p0-on-linux-738)
 
 ### Functional hardware

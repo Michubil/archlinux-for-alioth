@@ -32,6 +32,8 @@ The build uses 4096-byte Btrfs sectors and loop-device logical sectors. It selec
 
 The [Alioth UFS rule](../devices/alioth/overlay/etc/udev/rules.d/80-alioth-ufs.rules) selects `DMA-FQ` on the dedicated UFS IOMMU group. Linux batches translation invalidations to reduce completion latency. DMA translation stays enabled, but the controller can retain access to unmapped pages until the next flush. Check `/sys/bus/platform/devices/1d84000.ufshc/iommu_group/type` after boot. To restore strict invalidation, remove the rule and reboot. Keep the root storage driver bound.
 
+The separate devfreq entry sets a 300 MHz floor to keep [short synchronous reads](../devices/alioth/research/target-unit.md#ufs-active-frequency) in HS-G4. Check `/sys/class/devfreq/1d84000.ufshc/min_freq` for `300000000`. Clock gating and runtime suspend stay enabled. To restore automatic downscaling, remove just the devfreq entry and reboot.
+
 **Writing the Btrfs image to the single shared `userdata` partition overwrites Android's F2FS filesystem and user data.** Selecting slot A changes the boot target and cannot restore the old filesystem. The [partition capture](../devices/alioth/research/target-unit.md) lists separate `boot_a` and `boot_b` partitions and one `userdata`.
 
 Complete [pre-migration checks](testing.md#before-storage-migration) and obtain explicit storage migration authorization before deploying to `userdata`. Preserve Android slot A and the existing filesystem throughout bring-up. Run [P0 stability checks](testing.md#p0-stability-on-the-installed-system) and [P1 workloads](testing.md#functional-hardware) from the installed system.

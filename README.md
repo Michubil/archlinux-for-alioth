@@ -11,7 +11,7 @@
 - **系统与存储**　四个 Btrfs 子卷已读写挂载，文件系统自动扩容到 106.30 GiB。已启用 [4 GiB Zstd 压缩交换空间](devices/alioth/research/target-unit.md#compressed-swap)。systemd 状态为 `running`，通过 NAS 的 USB NCM 网络可用密钥登录 `192.168.77.2`。
 - **B 槽已确认**　正常重启后，主、备 GPT 均显示 `retry=7 successful=1 unbootable=0`。USB SSH 登录和根分区文件持久化验证通过。[重启记录](devices/alioth/research/target-unit.md#normal-restart-after-confirmation)
 - **P0 在线验证**　CPU7 单核负载达到 3.1872 GHz。八核满载 30 秒时 CPU 最高 81°C，NAS USB 供电下电池仍在放电。USB NCM 全双工复测收发合计 346.54 Mbit/s，CPU0 占用 1.68%，两端数据校验通过。NAS 发送丢包计数仍有增加。[传输记录](devices/alioth/research/target-unit.md#ncm-interrupt-processing)
-- **存储与温控**　Btrfs 只读校验通过。为 UFS 启用 IOMMU 批量失效后，重启复测 4 GiB 顺序直读达到 [160.29 MiB/s](devices/alioth/research/target-unit.md#ufs-iommu-batching)。10 分钟混合负载期间 CPU 平均占用 41.36%，温度最高 62.8°C，30 秒看门狗持续续期。
+- **存储与温控**　Btrfs 只读校验通过。UFS 启用 IOMMU 批量失效，活动频率下限设为 300 MHz，空闲可进入 Hibern8。重启复测 4 GiB 顺序直读达到 [163.21 MiB/s](devices/alioth/research/target-unit.md#ufs-active-frequency)。10 分钟混合负载期间 CPU 平均占用 41.36%，温度最高 62.8°C，30 秒看门狗持续续期。
 - **无线网络**　5 GHz Wi-Fi 6 开机自动联网、网卡开关后自动重连、DNS 和自动校时均通过。经 NAS 局域网完成两轮 SSH 数据回传校验。笔记本也已通过公网 IPv6 直接登录 K40。[无线验证记录](devices/alioth/research/target-unit.md#wi-fi-station-discovery)
 - **DSP**　ADSP 和 CDSP 分别通过 FastRPC 能力查询，应用负载待验证。
 - **图形与视频**　Adreno 650 通过 OpenGL ES 渲染回读。已用 6 帧灰阶片段验证 Venus 4K HEVC Main 10 解码、GPU 缩放、DMA-BUF 传递及 1080p H.264 编码。编码结束时的固件异常和 4K HEVC 编码调频错误仍需处理。[真机负载记录](devices/alioth/research/target-unit.md#p1-workloads-on-linux-738)
