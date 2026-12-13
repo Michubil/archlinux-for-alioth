@@ -20,6 +20,7 @@ boot_cmdline() {
             cmdline=$BOOT_CMDLINE
             require_boot_args "$cmdline" rdinit=/sbin/bringup-init
             require_boot_args "$cmdline" console=tty0 console=ttyGS0
+            require_boot_args "$cmdline" reboot=warm
             ;;
         production)
             cmdline=$BOOT_PRODUCTION_CMDLINE
@@ -31,6 +32,9 @@ boot_cmdline() {
 
     [[ $cmdline != *$'\n'* && $cmdline != *$'\r'* ]] ||
         die "$device_dir/boot.conf: put the $profile command line on one line"
+    # Linux forwards everything after -- to init, including arguments appended by ABL.
+    [[ ! $cmdline =~ (^|[[:space:]])--([[:space:]]|$) ]] ||
+        die "$device_dir/boot.conf: remove -- from the $profile kernel command line"
     # ABL matches root= even inside a device-specific argument.
     [[ $cmdline != *root=* && $cmdline != *androidboot.slot_suffix=* ]] ||
         die "$device_dir/boot.conf: leave root= and androidboot.slot_suffix= to ABL, use $device.rootdev"

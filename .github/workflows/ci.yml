@@ -55,6 +55,9 @@ jobs:
       - name: Check scripts, workflow, image inputs and systemd units
         run: ./scripts/check-project alioth
 
+      - name: Run host-side image regression tests
+        run: python3 -B -m unittest discover -s scripts/tests
+
   kernel:
     name: Alioth kernel (${{ matrix.profile }})
     needs: checks

@@ -1,0 +1,53 @@
+import subprocess
+import unittest
+from pathlib import Path
+
+PROJECT = Path(__file__).resolve().parents[2]
+
+
+def validate(profile, cmdline):
+    script = """
+        device_dir=devices/alioth
+        source scripts/lib/image-inputs
+        source scripts/lib/boot-args
+        source "$device_dir/boot.conf"
+        BOOT_CMDLINE=$2
+        BOOT_PRODUCTION_CMDLINE=$2
+        boot_cmdline "$1"
+    """
+    return subprocess.run(
+        ["bash", "-eu", "-c", script, "boot-args", profile, cmdline],
+        cwd=PROJECT, capture_output=True, text=True,
+    )
+
+
+class BootArgumentsTest(unittest.TestCase):
+    def test_ram_requires_warm_reset(self):
+        # The original RAM boot used the cold reset default and lost pstore.
+        original = "rdinit=/sbin/bringup-init console=tty0 console=ttyGS0 loglevel=7"
+        for reboot in ("", " reboot=cold", " reboot=warm reboot=cold"):
+            with self.subTest(reboot=reboot):
+                result = validate("bringup", original + reboot)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("reboot=warm", result.stderr)
+        valid = original + " reboot=warm"
+        result = validate("bringup", valid)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), valid)
+
+    def test_production_leaves_slot_detection_to_abl(self):
+        original = "rdinit=/init console=ttynull alioth.root=PARTLABEL=userdata alioth.rootsubvol=@ loglevel=5"
+        result = validate("production", original)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("root=", result.stderr)
+        valid = original.replace("alioth.root=", "alioth.rootdev=")
+        result = validate("production", valid)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), valid)
+
+    def test_init_arguments_cannot_supply_the_kernel_console(self):
+        result = validate(
+            "production", "rdinit=/init -- console=ttynull alioth.rootdev=PARTLABEL=userdata alioth.rootsubvol=@"
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--", result.stderr)
