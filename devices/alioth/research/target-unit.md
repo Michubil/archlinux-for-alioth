@@ -341,7 +341,21 @@ With the original configuration, iwd 3.12 logged `Cannot assign requested addres
 
 ### Wi-Fi download baseline
 
-The operator reported 4.07 MB/s on the K40 and 34.88 MB/s on the NAS with ten concurrent downloads from the same Tsinghua mirror node. On `7.3.8-alioth-production`, Wi-Fi negotiated 1200.9 Mbit/s with power saving off. Wi-Fi interrupts landed on CPU0, which spent 100% of its time in softirq processing while the other cores were nearly idle. Pinning the downloader to a performance core yielded 38.72 Mbit/s with CPU0 still saturated. [Receive steering](../server-hardware.md#receive-steering) awaits a handset retest.
+The operator reported 4.07 MB/s on the K40 and 34.88 MB/s on the NAS with ten concurrent downloads from the same Tsinghua mirror node. On `7.3.8-alioth-production`, Wi-Fi negotiated 1200.9 Mbit/s with power saving off. Wi-Fi interrupts landed on CPU0, which spent 100% of its time in softirq processing while the other cores were nearly idle. Pinning the downloader to a performance core yielded 38.72 Mbit/s with CPU0 still saturated.
+
+On 2026-12-13 each handset retest used ten parallel HTTPS requests bound to `wlan0` for consecutive 8 MiB ranges starting at byte zero of `mirrors.tuna.tsinghua.edu.cn/archlinux/iso/latest/archlinux-x86_64.iso` at `101.6.15.130`. All returned HTTP 206 with the requested byte count. Rates use 80 MiB divided by wall time including connection setup. The interface stayed at 5200 MHz and reported 1200.9 Mbit/s RX after each run. It exposed only `tx-0`, so these runs isolate IRQ placement. RPS remains untested.
+
+| Run order | IRQ placement | MB/s | CPU0 / CPU4 / CPU5 softirq (%) | RX drops |
+| --- | --- | ---: | ---: | ---: |
+| 1 | Default | 3.94 | 95.3 / 0 / 0 | 0 |
+| 2 | Round-robin over active vectors | 4.03 | 0.3 / 95.7 / 0 | 0 |
+| 3 | Round-robin over active vectors | 4.03 | 0.2 / 95.4 / 0 | 2 |
+| 4 | Default restored | 3.89 | 95.5 / 0 / 0 | 1 |
+| 5 | Split by hardware vector | 4.88 | 0.5 / 47.5 / 90.7 | 3 |
+| 6 | Split by hardware vector | 4.88 | 0.6 / 48.9 / 92.1 | 0 |
+| 7 | Revised [helper](../tools/alioth-wlan-rx) | 4.79 | 0.8 / 46.3 / 90.9 | 2 |
+
+Skipping unused MSI vector 17 placed both group 0 (vector 14, IRQ 199) and group 7 (vector 21, IRQ 206) on CPU4. Preserving the gap moved vector 21 to CPU5 and vector 22 to CPU6. In run 7 the respective IRQ counts on CPUs 4, 5 and 6 rose by 2512, 900 and 153. CPU5 remained heavily loaded. RX errors stayed flat. All ten requested and effective IRQ affinities returned to `0-7`. [Receive steering](../server-hardware.md#receive-steering)
 
 ### Server userspace
 
