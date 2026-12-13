@@ -40,3 +40,9 @@
 - Run tests, including smoke tests, only when explicitly requested. Establish provenance before using third-party executables or scripts.
 - Distinguish upstream support, configured features, successful builds, driver initialization and runtime results. Record device observations in the [target-unit log](devices/alioth/research/target-unit.md) and flag pending [acceptance checks](docs/testing.md#device-acceptance).
 - Verify GPU, VPU and DSP independently. Base format and acceleration claims on observed workloads.
+
+## Enforced rules
+
+| Rule | Enforcement |
+| --- | --- |
+| Keep the profile's PID 1 and consoles in `boot.conf`. Leave `root=` and the slot suffix to ABL. | [boot_cmdline](scripts/lib/boot-args) supplies both boot packers and runs for both profiles in [check-project](scripts/check-project). |

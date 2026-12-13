@@ -21,4 +21,4 @@ install_profile() {
 }
 
 prepare_image_build "$1" production
-pack_boot_image "$BOOT_PRODUCTION_CMDLINE"
+pack_boot_image

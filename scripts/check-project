@@ -9,6 +9,7 @@ device_dir=devices/$1
 source "$device_dir/device.conf"
 source "$device_dir/boot.conf"
 source "$device_dir/rootfs.conf"
+source scripts/lib/boot-args
 
 [[ $DEVICE_STATUS =~ ^(active|maintenance|eol)$ ]] || die "Invalid DEVICE_STATUS: $DEVICE_STATUS"
 [[ $KERNEL_TAG =~ ^v([0-9]+\.[0-9]+)(\.[0-9]+)?$ ]] || die "Invalid KERNEL_TAG: $KERNEL_TAG"
@@ -23,31 +24,8 @@ source "$device_dir/rootfs.conf"
 ((BOOT_PAGE_SIZE > 0 && BOOT_MAX_BYTES > 0 && BOOT_RAMDISK_OFFSET > BOOT_KERNEL_OFFSET)) ||
     die "Invalid boot image dimensions"
 
-# A second value can override the expected option during boot.
-require_boot_arg() {
-    local cmdline=$1 expected=$2 arg
-    local -a args matches=()
-    read -r -a args <<< "$cmdline"
-    for arg in "${args[@]}"; do
-        if [[ $arg == "${expected%%=*}="* ]]; then
-            matches+=("$arg")
-        fi
-    done
-    [[ ${#matches[@]} == 1 && ${matches[0]} == "$expected" ]] ||
-        die "Expected exactly one $expected in $cmdline"
-}
-
-require_boot_arg "$BOOT_CMDLINE" rdinit=/sbin/bringup-init
-require_boot_arg "$BOOT_PRODUCTION_CMDLINE" rdinit=/init
-require_boot_arg "$BOOT_PRODUCTION_CMDLINE" console=ttynull
-# ABL matches root= even inside a device-specific argument.
-for cmdline in "$BOOT_CMDLINE" "$BOOT_PRODUCTION_CMDLINE"; do
-    [[ $cmdline != *root=* && $cmdline != *androidboot.slot_suffix=* ]] ||
-        die 'Leave root= and androidboot.slot_suffix= to ABL'
-done
-[[ $BOOT_ROOT_PARTLABEL =~ ^[[:alnum:]_.-]+$ ]] || die "Invalid root partition label"
-require_boot_arg "$BOOT_PRODUCTION_CMDLINE" "$1.rootdev=PARTLABEL=$BOOT_ROOT_PARTLABEL"
-require_boot_arg "$BOOT_PRODUCTION_CMDLINE" "$1.rootsubvol=@"
+boot_cmdline bringup >/dev/null
+boot_cmdline production >/dev/null
 [[ $ROOTFS_SECTOR_SIZE == 4096 ]] || die "Expected 4096-byte Btrfs sectors for the 4 KiB image layout"
 
 # BusyBox sh and the production USB service read the same settings.

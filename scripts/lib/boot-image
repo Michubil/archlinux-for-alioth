@@ -1,4 +1,7 @@
 # Each boot entry point provides install_profile with the initramfs root and userspace directory.
+# shellcheck source=scripts/lib/boot-args
+source "$project/scripts/lib/boot-args"
+
 run() {
     printf '+'
     printf ' %q' "$@"
@@ -74,7 +77,8 @@ assemble_boot_image() {
 }
 
 pack_boot_image() {
-    local cmdline=$1
+    local cmdline
+    cmdline=$(boot_cmdline "$profile")
     local userspace_cache=$project/out/toolchain/alpine-v3.25
     local tools=$userspace_cache/aarch64/files
     local tool

@@ -1,0 +1,43 @@
+# Emit the validated command line for the selected profile from the board's boot.conf.
+require_boot_args() {
+    local cmdline=$1 key=${2%%=*} arg
+    local -a args matches=()
+    shift
+    read -r -a args <<< "$cmdline"
+    for arg in "${args[@]}"; do
+        if [[ $arg == "$key="* ]]; then
+            matches+=("$arg")
+        fi
+    done
+    [[ ${#matches[@]} == "$#" && ${matches[*]} == "$*" ]] ||
+        die "$device_dir/boot.conf: $profile requires exactly '$*' in this order"
+}
+
+boot_cmdline() {
+    local profile=$1 device=${device_dir##*/} cmdline
+    case "$profile" in
+        bringup)
+            cmdline=$BOOT_CMDLINE
+            require_boot_args "$cmdline" rdinit=/sbin/bringup-init
+            require_boot_args "$cmdline" console=tty0 console=ttyGS0
+            ;;
+        production)
+            cmdline=$BOOT_PRODUCTION_CMDLINE
+            require_boot_args "$cmdline" rdinit=/init
+            require_boot_args "$cmdline" console=ttynull
+            ;;
+        *) die "Unknown boot profile: $profile" ;;
+    esac
+
+    [[ $cmdline != *$'\n'* && $cmdline != *$'\r'* ]] ||
+        die "$device_dir/boot.conf: put the $profile command line on one line"
+    # ABL matches root= even inside a device-specific argument.
+    [[ $cmdline != *root=* && $cmdline != *androidboot.slot_suffix=* ]] ||
+        die "$device_dir/boot.conf: leave root= and androidboot.slot_suffix= to ABL, use $device.rootdev"
+    if [[ $profile == production ]]; then
+        [[ $BOOT_ROOT_PARTLABEL =~ ^[[:alnum:]_.-]+$ ]] || die "$device_dir/boot.conf: invalid BOOT_ROOT_PARTLABEL"
+        require_boot_args "$cmdline" "$device.rootdev=PARTLABEL=$BOOT_ROOT_PARTLABEL"
+        require_boot_args "$cmdline" "$device.rootsubvol=@"
+    fi
+    printf '%s\n' "$cmdline"
+}
