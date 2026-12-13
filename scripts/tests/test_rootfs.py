@@ -148,19 +148,21 @@ class RootfsTest(unittest.TestCase):
         msi.mkdir(parents=True)
         (wlan / "device/driver").symlink_to(driver)
 
-        def irq(number: int, action: str, *, member: bool = True) -> Path:
+        def irq(number: int, action: str, vector: int, *, member: bool = True) -> Path:
             if member:
                 (msi / str(number)).touch()
             actions = self.root / f"sys/kernel/irq/{number}/actions"
             actions.parent.mkdir(parents=True)
             actions.write_text(action + "\n")
+            actions.with_name("hwirq").write_text(f"{vector}\n")
             affinity = self.root / f"proc/irq/{number}/smp_affinity_list"
             affinity.parent.mkdir(parents=True)
             affinity.write_text("0\n")
             return affinity
 
-        data = [irq(n, "DP_EXT_IRQ") for n in (43, 45, 48, 52)]
-        other = [irq(44, "ce0"), irq(47, "mhi,DP_EXT_IRQ"), irq(50, "DP_EXT_IRQ", member=False)]
+        # QCA6390 leaves vector 17 unused. The busiest groups are 14, 21 and 22.
+        data = {v: irq(185 + v, "DP_EXT_IRQ", v) for v in (14, 15, 16, 18, 19, 20, 21, 22, 23, 24)}
+        other = [irq(188, "ce0", 3), irq(202, "mhi,DP_EXT_IRQ", 17), irq(220, "DP_EXT_IRQ", 14, member=False)]
         queues = [wlan / f"queues/rx-{n}/rps_cpus" for n in range(2)]
         for mask in queues:
             mask.parent.mkdir(parents=True)
@@ -173,7 +175,8 @@ class RootfsTest(unittest.TestCase):
         self.assertIn(f'ENV{{SYSTEMD_WANTS}}+="{service.name}"', rule.read_text())
         self.assertIn(f"ExecStart=/{helper.relative_to(self.root)}", service.read_text().splitlines())
         subprocess.run([helper, self.root], check=True)
-        self.assertEqual([p.read_text().strip() for p in data], ["4", "5", "6", "4"])
+        self.assertEqual([data[v].read_text().strip() for v in (14, 21, 22)], ["4", "5", "6"])
+        self.assertEqual([data[v].read_text().strip() for v in (14, 15, 16, 20)], ["4", "5", "6", "4"])
         self.assertEqual([p.read_text().strip() for p in other], ["0", "0", "0"])
         self.assertEqual([int(p.read_text(), 16) for p in queues], [0x70, 0x70])
 

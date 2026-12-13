@@ -8,15 +8,18 @@ wlan=$root/sys/class/net/wlan0
 
 log() { printf 'alioth-wlan-rx: %s\n' "$*" >&2; }
 
-# DesignWare redirects each MSI to one CPU. Leave shared and control vectors alone.
-cpu=4
+# QCA6390 has 18 data vectors starting at 14. Preserve gaps between active
+# groups so TX completions (14) and the first RX ring (21) use different CPUs.
+first_dp=14
 for vector in "$wlan"/device/msi_irqs/[0-9]*; do
     irq=${vector##*/}
-    actions=$root/sys/kernel/irq/$irq/actions
-    [[ -r $actions && $(< "$actions") == DP_EXT_IRQ ]] || continue
+    info=$root/sys/kernel/irq/$irq
+    [[ -r $info/actions && $(< "$info/actions") == DP_EXT_IRQ ]] || continue
+    read -r hwirq < "$info/hwirq" || continue
+    (( hwirq >= first_dp && hwirq < first_dp + 18 )) || continue
+    cpu=$((4 + (hwirq - first_dp) % 3))
     printf '%s\n' "$cpu" > "$root/proc/irq/$irq/smp_affinity_list" ||
         log "could not move IRQ $irq to CPU$cpu"
-    cpu=$((cpu == 6 ? 4 : cpu + 1))
 done
 
 # RPS hashes flows onto CPUs 4-6 even when ath11k has only one shared MSI.
