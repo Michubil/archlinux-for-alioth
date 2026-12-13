@@ -45,7 +45,7 @@ jobs:
             git -c safe.directory="$PWD" diff --quiet "$BASE_SHA" HEAD -- \
               config/kernel ':(glob)devices/alioth/config/*.config' \
               devices/alioth/config/dtb-requirements.toml devices/alioth/dts devices/alioth/patches \
-              devices/alioth/device.conf devices/alioth/boot.conf scripts/build-kernel \
+              devices/alioth/device.conf devices/alioth/boot.conf scripts/build-kernel scripts/prepare-dtschema \
               scripts/check-kernel-dtb scripts/lib/kernel-build-state .github/workflows/ci.yml; then
             kernel=false
           fi
@@ -132,11 +132,7 @@ jobs:
           key: ${{ steps.linux-cache.outputs.cache-primary-key }}
 
       - name: Install Devicetree validation tools
-        run: |
-          uv venv --python /usr/bin/python3.14 out/toolchain/dtschema-3.14
-          uv pip install --python out/toolchain/dtschema-3.14/bin/python dtschema==2026.9 \
-            2>&1 | tee "$RUNNER_TEMP/dtschema.log"
-          printf '%s\n' "$PWD/out/toolchain/dtschema-3.14/bin" >> "$GITHUB_PATH"
+        run: ./scripts/prepare-dtschema 2>&1 | tee "$RUNNER_TEMP/dtschema.log"
 
       - name: Restore ccache
         id: ccache

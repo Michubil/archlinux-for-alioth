@@ -1,3 +1,8 @@
+# ABL selects the Alioth board on Kona v2.1.
+["/"]
+"qcom,board-id" = [44, 0]
+"qcom,msm-id" = [356, 0x20001]
+
 # Access to these GPIOs hung the handset during TLMM probe.
 ["/soc@0/pinctrl@f100000"]
 gpio-reserved-ranges = [28, 4, 40, 4]
@@ -22,6 +27,10 @@ no-map = []
 ["/reserved-memory/ramoops@b0000000"]
 compatible = "ramoops"
 reg = [0, 0xb0000000, 0, 0x00100000]
+no-map = []
+record-size = [0x40000]
+console-size = [0x80000]
+max-reason = [5]
 
 # Firmware carveouts for Adreno ZAP, Venus, ADSP and CDSP.
 ["/reserved-memory/memory@8681a000"]
@@ -43,6 +52,13 @@ reg = [0, 0x87800000, 0, 0x01400000]
 
 ["/soc@0/usb@a6f8800/usb@a600000"]
 dr_mode = "peripheral"
+maximum-speed = "high-speed"
+phy-names = "usb2-phy"
+
+["/soc@0/spmi@c440000/pmic@2/typec@1500/connector"]
+power-role = "sink"
+data-role = "device"
+pd-disable = []
 
 ["/opp-table-cpu7/opp-3187200000"]
 opp-hz = [0, 3187200000]

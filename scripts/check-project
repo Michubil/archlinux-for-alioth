@@ -7,25 +7,12 @@ die() { printf '%s\n' "$*" >&2; exit 1; }
 [[ $# == 1 && $1 =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "Usage: ${0##*/} DEVICE"
 project=$PWD
 device_dir=devices/$1
-source "$device_dir/device.conf"
-source "$device_dir/boot.conf"
-source "$device_dir/rootfs.conf"
+source scripts/lib/kernel-build-state
 source scripts/lib/boot-args
 source scripts/lib/rootfs
 
-[[ $DEVICE_STATUS =~ ^(active|maintenance|eol)$ ]] || die "Invalid DEVICE_STATUS: $DEVICE_STATUS"
-[[ $KERNEL_TAG =~ ^v([0-9]+\.[0-9]+)(\.[0-9]+)?$ ]] || die "Invalid KERNEL_TAG: $KERNEL_TAG"
-[[ $KERNEL_SERIES == "${BASH_REMATCH[1]}.y" ]] || die "$KERNEL_TAG is outside $KERNEL_SERIES"
-[[ $KERNEL_COMMIT =~ ^[0-9a-f]{40}$ ]] || die "Expected a full Linux Stable commit ID"
-[[ -n ${KERNEL_DTB_COMPATIBLE[0]:-} && -n ${KERNEL_DTB_REQUIRED_SCHEMAS[0]:-} ]] ||
-    die "Missing board compatible or required DTB schemas"
-[[ -s $device_dir/$KERNEL_DTB_REQUIREMENTS ]] || die "Missing DTB requirements"
-[[ -n ${BOOT_REQUIRED_BUILTINS[0]:-} && -n ${BOOT_BRINGUP_BUILTINS[0]:-} &&
-    -n ${BOOT_PRODUCTION_BUILTINS[0]:-} ]] || die "Missing boot requirements"
-[[ $BOOT_HEADER_VERSION == 0 ]] || die "Unsupported boot header version"
-((BOOT_PAGE_SIZE > 0 && BOOT_MAX_BYTES > 0 && BOOT_RAMDISK_OFFSET > BOOT_KERNEL_OFFSET)) ||
-    die "Invalid boot image dimensions"
-
+load_kernel_config
+source "$device_dir/rootfs.conf"
 boot_cmdline bringup >/dev/null
 boot_cmdline production >/dev/null
 [[ $ROOTFS_SECTOR_SIZE == 4096 ]] || die "Expected 4096-byte Btrfs sectors for the 4 KiB image layout"

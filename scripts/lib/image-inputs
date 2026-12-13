@@ -28,7 +28,7 @@ install_ssh_public_key() {
 
 check_kernel_build() {
     [[ -s $state ]] || die "No completed kernel build for $device $profile. Run scripts/build-kernel $device $profile."
-    kernel_build_state | cmp -s -- "$state" - ||
+    kernel_build_state "$output" | cmp -s -- "$state" - ||
         die "Kernel inputs or artifacts changed after the completed build. Run scripts/build-kernel $device $profile."
 }
 
@@ -36,15 +36,14 @@ prepare_image_build() {
     device=$1
     profile=$2
     device_dir=$project/devices/$device
-    [[ -f $device_dir/device.conf && -f $device_dir/boot.conf ]] || die "No boot configuration for $device"
-    source "$device_dir/device.conf"
-    source "$device_dir/boot.conf"
     source "$project/scripts/lib/kernel-build-state"
+    load_kernel_config
 
     release_dir=$project/out/$device/$KERNEL_TAG
     output=$release_dir/$profile
     kbuild=$output/kbuild
     state=$output/kernel-build.state
+
     stock=$project/sources/reference/firmware/stock
 
     # Open the kernel builder's lock without creating root-owned files under sudo.

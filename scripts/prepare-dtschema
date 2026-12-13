@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+venv=$project/out/toolchain/dtschema-3.14
+if [[ ! -x $venv/bin/python3.14 ]]; then
+    uv venv --python /usr/bin/python3.14 "$venv"
+fi
+uv pip install --python "$venv/bin/python3.14" dtschema==2026.9

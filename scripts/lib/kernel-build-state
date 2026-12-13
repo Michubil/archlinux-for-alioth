@@ -1,3 +1,24 @@
+load_kernel_config() {
+    [[ -f $device_dir/device.conf && -f $device_dir/boot.conf ]] ||
+        die "Missing device.conf or boot.conf in $device_dir"
+    source "$device_dir/device.conf"
+    source "$device_dir/boot.conf"
+
+    [[ $DEVICE_STATUS =~ ^(active|maintenance|eol)$ ]] || die "Invalid DEVICE_STATUS: $DEVICE_STATUS"
+    [[ $KERNEL_TAG =~ ^v([0-9]+\.[0-9]+)(\.[0-9]+)?$ ]] || die "Invalid KERNEL_TAG: $KERNEL_TAG"
+    [[ $KERNEL_SERIES == "${BASH_REMATCH[1]}.y" ]] || die "$KERNEL_TAG is outside $KERNEL_SERIES"
+    [[ $KERNEL_COMMIT =~ ^[0-9a-f]{40}$ ]] || die "Expected a full Linux Stable commit ID"
+    [[ $KERNEL_DTB =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+\.dtb$ ]] || die 'Invalid arm64 DTB target'
+    [[ -n ${KERNEL_DTB_COMPATIBLE[0]:-} && -n ${KERNEL_DTB_REQUIRED_SCHEMAS[0]:-} ]] ||
+        die "Missing board compatible or required DTB schemas"
+    [[ -s $device_dir/$KERNEL_DTB_REQUIREMENTS ]] || die "Missing DTB requirements"
+    [[ -n ${BOOT_REQUIRED_BUILTINS[0]:-} && -n ${BOOT_BRINGUP_BUILTINS[0]:-} &&
+        -n ${BOOT_PRODUCTION_BUILTINS[0]:-} ]] || die "Missing boot requirements"
+    [[ $BOOT_HEADER_VERSION == 0 ]] || die "Unsupported boot header version"
+    ((BOOT_PAGE_SIZE > 0 && BOOT_MAX_BYTES > 0 && BOOT_RAMDISK_OFFSET > BOOT_KERNEL_OFFSET)) ||
+        die "Invalid boot image dimensions"
+}
+
 kernel_config_fragments() {
     local common=$project/config/kernel
     fragments=("$common/base.config" "$common/server.config" "$common/media.config"
@@ -16,11 +37,15 @@ check_boot_builtins() {
         production) required=("${BOOT_PRODUCTION_BUILTINS[@]}") ;;
         *) die "Unknown kernel profile: $profile" ;;
     esac
-    for symbol in ARM64 BLK_DEV_INITRD RD_GZIP DEVTMPFS PROC_FS SYSFS TMPFS UNIX98_PTYS INET \
+    for symbol in ARM64 ARM64_4K_PAGES CPU_LITTLE_ENDIAN BLK_DEV_INITRD RD_GZIP \
+        DEVTMPFS PROC_FS SYSFS TMPFS UNIX98_PTYS INET \
         USB_GADGET USB_CONFIGFS USB_CONFIGFS_NCM CONFIGFS_FS FW_LOADER \
         "${BOOT_REQUIRED_BUILTINS[@]}" "${required[@]}"; do
         grep -Fqx "CONFIG_$symbol=y" "$config" || die "$profile requires CONFIG_$symbol=y"
     done
+    if grep -Eq '^CONFIG_(COMPAT|ANDROID_BINDER_IPC)=[ym]$' "$config"; then
+        die "$profile requires native AArch64 userspace. Disable CONFIG_COMPAT and CONFIG_ANDROID_BINDER_IPC"
+    fi
 }
 
 pack_kernel_payload() {
@@ -51,14 +76,15 @@ kernel_inputs_state() (
     kernel_config_fragments
     commit=$(git -C "$project/sources/linux" rev-parse --verify "refs/tags/$KERNEL_TAG^{commit}") || exit
     printf 'device=%s\0profile=%s\0tag=%s\0commit=%s\0' "$device" "$profile" "$KERNEL_TAG" "$commit" || exit
-    kernel_file_state "$project/scripts/build-kernel" "$project/scripts/check-kernel-dtb" \
+    kernel_file_state "$project/scripts/build-kernel" "$project/scripts/prepare-dtschema" \
+        "$project/scripts/check-kernel-dtb" \
         "$project/scripts/lib/kernel-build-state" "$device_dir/device.conf" "$device_dir/boot.conf" \
         "$device_dir/$KERNEL_DTB_REQUIREMENTS" "${fragments[@]}" \
         "$device_dir"/patches/*.patch "$device_dir/dts/${dts_name%.dtb}.dts"
 )
 
 kernel_build_state() (
-    cd -- "$output" || exit
+    cd -- "$1" || exit
     local file
     local -a files=(kbuild/arch/arm64/boot/Image "kbuild/arch/arm64/boot/dts/$KERNEL_DTB"
         kbuild/vmlinux kbuild/System.map kbuild/.config kbuild/include/config/kernel.release

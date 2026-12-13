@@ -58,12 +58,9 @@ jobs=${JOBS:-16}
 
 project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 device_dir=$project/devices/$device
-[[ -f $device_dir/device.conf ]] || die "Unknown device: $device"
-source "$device_dir/device.conf"
-source "$device_dir/boot.conf"
 source "$project/scripts/lib/kernel-build-state"
-[[ ${KERNEL_TAG:-} =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die 'Invalid Linux Stable tag'
-[[ ${KERNEL_DTB:-} =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+\.dtb$ ]] || die 'Invalid arm64 DTB target'
+load_kernel_config
+export PATH="$project/out/toolchain/dtschema-3.14/bin:$PATH"
 
 for tool in git flock gzip make clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy \
     llvm-objdump llvm-readelf llvm-strip bc bison flex pkg-config depmod \
@@ -184,7 +181,7 @@ state_stage=$(mktemp -d "$output/.kernel-build.XXXXXX")
 trap 'rm -rf -- "$state_stage"' EXIT
 kernel_inputs_state > "$state_stage/inputs"
 build 2>&1 | tee "$output/build.log"
-kernel_build_state > "$state_stage/state" || die 'Could not record the completed kernel build'
+kernel_build_state "$output" > "$state_stage/state" || die 'Could not record the completed kernel build'
 kernel_inputs_state | cmp -s -- "$state_stage/inputs" - || die 'Kernel inputs changed during the build'
 [[ -f $stamp ]] || die "Missing source input stamp for $kernel_source"
 check_kernel_source
