@@ -297,6 +297,12 @@ On the installed Arch Linux ARM system, removing redundant networking, editor an
 
 Docker Engine 29.10.1 used overlayfs and cgroup v2. The daemon pulled the ARM64 OpenList v4.2.9 image through a NAS proxy. Compose 5.8.1 ran it as UID 1001 on the default bridge with a read-only container filesystem, a writable Btrfs bind mount and a loopback-only published port. Container DNS and direct HTTPS egress worked. The web UI returned HTTP 200 over an SSH tunnel. An authenticated listing of a temporary cloud mount succeeded before and after a container restart. Guest access returned 401. After removal, both the API and SQLite reported zero configured mounts. Docker, OpenList and Caddy started automatically after a normal reboot. The public HTTPS endpoint returned 200.
 
+### Compressed swap
+
+The handset had 6.7 GiB available and zero swap used before the online resize from 2 to 4 GiB. The first reset returned `EBUSY`. After recreating the idle device, `zram-generator` 1.2.1-1 activated `dev-zram0.swap` under `swap.target`. Sysfs reported 4,294,967,296 bytes and Zstd. `swapon` showed priority 100 and zero swap used. Systemd reported `running` with zero failed units. Docker, OpenList and Caddy stayed up.
+
+Live settings were `vm.swappiness=133` and `vm.page-cluster=0`. The kernel defaults for `watermark_boost_factor` and `watermark_scale_factor` were restored to 15000 and 10. After reboot, 4 GiB of Zstd swap activated at priority 100 with the configured swappiness and page cluster. Behavior under memory pressure remains unverified.
+
 ### HTTPS
 
 The handset generated an independent P-384 key and obtained a Let's Encrypt wildcard certificate using DNS-01. The NAS published the temporary TXT challenge. Caddy 2.11.7 loaded the handset certificate and key through systemd credentials. External TLS 1.3 checks verified both wildcard hostnames and confirmed distinct public keys. These settings belong to the installed system.

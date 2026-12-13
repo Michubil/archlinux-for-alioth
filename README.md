@@ -8,7 +8,7 @@
 
 2026 年 12 月 12 日，目标机从 B 槽启动 `7.3.8-alioth-production`，在本地 UFS 上运行原生 Arch Linux ARM。共享分区 `userdata` 已迁移为 Btrfs。详见[首次生产启动记录](devices/alioth/research/target-unit.md#first-production-boot-on-linux-738)。
 
-- **系统与存储**　四个 Btrfs 子卷已读写挂载，文件系统自动扩容到 106.30 GiB。systemd 状态为 `running`，通过 NAS 的 USB NCM 网络可用密钥登录 `192.168.77.2`。
+- **系统与存储**　四个 Btrfs 子卷已读写挂载，文件系统自动扩容到 106.30 GiB。已启用 [4 GiB Zstd 压缩交换空间](devices/alioth/research/target-unit.md#compressed-swap)。systemd 状态为 `running`，通过 NAS 的 USB NCM 网络可用密钥登录 `192.168.77.2`。
 - **B 槽已确认**　正常重启后，主、备 GPT 均显示 `retry=7 successful=1 unbootable=0`。USB SSH 登录和根分区文件持久化验证通过。[重启记录](devices/alioth/research/target-unit.md#normal-restart-after-confirmation)
 - **P0 在线验证**　CPU7 单核负载达到 3.1872 GHz。八核满载 30 秒时 CPU 最高 81°C，NAS USB 供电下电池仍在放电。两轮 USB 双向传输均通过数据校验，传输期间 CPU0 满载，NAS 发送端出现少量丢包。[负载与传输记录](devices/alioth/research/target-unit.md#production-p0-on-linux-738)
 - **存储与温控**　Btrfs 只读校验通过。UFS 顺序直读约 31 MiB/s，原因待查。10 分钟混合负载期间 CPU 平均占用 41.36%，温度最高 62.8°C，30 秒看门狗持续续期。

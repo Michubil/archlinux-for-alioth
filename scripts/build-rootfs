@@ -140,7 +140,7 @@ mount -t tmpfs tmpfs "$mnt/run"
 chroot "$mnt" /bin/bash -euo pipefail -s 9<&- <<'CHROOT'
     pacman-key --init
     pacman-key --populate archlinuxarm
-    pacman -Syu --noconfirm --needed btrfs-progs iwd iw python openssh docker docker-compose nano
+    pacman -Syu --noconfirm --needed btrfs-progs iwd iw python openssh docker docker-compose nano zram-generator
     # Use networkd, iproute2, Nano and the initramfs built with the boot image.
     unused=()
     for package in dhcpcd netctl net-tools ex-vi-compat mkinitcpio; do
