@@ -8,6 +8,19 @@ wlan=$root/sys/class/net/wlan0
 
 log() { printf 'alioth-wlan-rx: %s\n' "$*" >&2; }
 
+# Batched invalidation affects every member. Only allow the QCA6390 and its
+# SM8250 root port, and never override a non-default domain type.
+group=$wlan/device/iommu_group
+port=$group/devices/0000:00:00.0
+radio=$group/devices/0000:01:00.0
+members=("$group"/devices/*)
+if [[ ${#members[@]} == 2 && $radio -ef $wlan/device && -d $port &&
+      $(< "$port/vendor") == 0x17cb && $(< "$port/device") == 0x010b &&
+      $(< "$radio/vendor") == 0x17cb && $(< "$radio/device") == 0x1101 &&
+      $(< "$group/type") == DMA ]]; then
+    printf 'DMA-FQ\n' > "$group/type" || log "could not enable DMA-FQ for wlan0"
+fi
+
 # QCA6390 has 18 data vectors starting at 14. Preserve gaps between active
 # groups so TX completions (14) and the first RX ring (21) use different CPUs.
 first_dp=14

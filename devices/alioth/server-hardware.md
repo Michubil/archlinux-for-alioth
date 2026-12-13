@@ -27,6 +27,8 @@ The [iwd driver quirk](overlay/etc/iwd/main.conf) sets `DefaultInterface=ath11k_
 
 When ath11k registers `wlan0`, a [udev rule](overlay/etc/udev/rules.d/80-alioth-wlan.rules) starts the [receive service](overlay/etc/systemd/system/alioth-wlan-rx.service) independently of MAC provisioning and association. The [helper](tools/alioth-wlan-rx) assigns dedicated `DP_EXT_IRQ` vectors to CPUs 4–6 by hardware vector number. Counting unused slots keeps TX completions and the first RX ring on separate CPUs. The DesignWare PCIe controller redirects each vector to a single CPU. Shared vectors retain their driver affinity.
 
+The helper switches the WLAN IOMMU group from `DMA` to `DMA-FQ` only when it contains exactly the QCA6390 and its SM8250 root port with the PCI addresses and IDs listed above. Batching IOTLB invalidations reduces the cost of releasing receive buffers but leaves old DMA translations usable for longer. Other groups keep their own policies. To restore strict mode, remove the WLAN batching step and reboot. [Throughput measurements](research/target-unit.md#wi-fi-dma-batching)
+
 With `CONFIG_RPS=y`, the helper also sets each WLAN RX queue's `rps_cpus` mask to `70` (hexadecimal). This distributes upper-layer processing by flow, including when ath11k shares a single MSI. Cross-CPU delivery can add overhead.
 
 Repeat the [ten-download baseline](research/target-unit.md#wi-fi-download-baseline) with the same files and mirror. Compare throughput, drops and per-CPU softirq time with steering off, IRQ placement alone and both settings. Check each WLAN MSI's `/proc/irq/<n>/effective_affinity_list` and compare deltas in `/proc/interrupts` and `NET_RX` in `/proc/softirqs` during each run. Verify the queue masks after reboot and reconnect.

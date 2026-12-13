@@ -138,6 +138,41 @@ class RootfsTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("DefaultInterface=ath11k_pci", result.stderr)
 
+    def test_wlan_batches_dma_only_for_the_known_pcie_group(self) -> None:
+        result = self.stage()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        helper = self.root / "usr/lib/alioth/alioth-wlan-rx"
+        wlan = self.root / "sys/class/net/wlan0"
+        (wlan / "queues/rx-0").mkdir(parents=True)
+        (wlan / "queues/rx-0/rps_cpus").write_text("0\n")
+        driver = self.root / "sys/bus/pci/drivers/ath11k_pci"
+        driver.mkdir(parents=True)
+        group = self.root / "sys/kernel/iommu_groups/6"
+        members = group / "devices"
+        port = members / "0000:00:00.0"
+        radio = members / "0000:01:00.0"
+        for dev, product in ((port, "0x010b"), (radio, "0x1101")):
+            dev.mkdir(parents=True)
+            (dev / "vendor").write_text("0x17cb\n")
+            (dev / "device").write_text(product + "\n")
+        (wlan / "device").symlink_to(radio)
+        (radio / "driver").symlink_to(driver)
+        (radio / "iommu_group").symlink_to(group)
+        mode = group / "type"
+
+        def apply(initial: str) -> str:
+            mode.write_text(initial + "\n")
+            subprocess.run([helper, self.root], check=True)
+            return mode.read_text().strip()
+
+        self.assertEqual(apply("DMA"), "DMA-FQ")
+        self.assertEqual(apply("identity"), "identity")
+        (members / "0000:01:00.1").mkdir()
+        self.assertEqual(apply("DMA"), "DMA")
+        (members / "0000:01:00.1").rmdir()
+        (radio / "device").write_text("0x1103\n")
+        self.assertEqual(apply("DMA"), "DMA")
+
     def test_wlan_receive_steering(self) -> None:
         result = self.stage()
         self.assertEqual(result.returncode, 0, result.stderr)
