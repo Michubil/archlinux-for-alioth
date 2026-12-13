@@ -27,7 +27,7 @@ jobs:
       kernel: ${{ steps.scope.outputs.kernel }}
     steps:
       - name: Install static analysis tools
-        run: pacman -Syu --needed --noconfirm actionlint git python ruff shellcheck systemd
+        run: pacman -Syu --needed --noconfirm actionlint git lychee python ruff shellcheck systemd
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

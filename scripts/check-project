@@ -6,6 +6,7 @@ die() { printf '%s\n' "$*" >&2; exit 1; }
 
 [[ $# == 1 && $1 =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "Usage: ${0##*/} DEVICE"
 project=$PWD
+export PATH="$PATH:$project/out/toolchain/checks/bin"
 device_dir=devices/$1
 source scripts/lib/kernel-build-state
 source scripts/lib/boot-args
@@ -25,6 +26,20 @@ trap 'rm -rf -- "$unit_root"' EXIT
 stage_rootfs_files "$unit_root" ci
 
 actionlint .github/workflows/*.yml
+lychee --offline --no-progress --include-fragments .
+
+for skill in skills/*/SKILL.md; do
+    directory=${skill%/SKILL.md}
+    name=${directory##*/}
+    link=.agents/skills/$name
+    [[ $(readlink -- "$link") == "../../$directory" ]] || die "Link $link to ../../$directory"
+    [[ $(sed -n '2,/^---$/s/^name: //p' "$skill") == "$name" ]] ||
+        die "$skill: set the front matter name to $name"
+done
+for link in .agents/skills/*; do
+    [[ -f $link/SKILL.md ]] || die "Missing SKILL.md for $link"
+done
+
 python_files=()
 shell_files=()
 for file in scripts/* "$device_dir"/tools/* initramfs/*/*; do
