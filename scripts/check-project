@@ -5,11 +5,13 @@ set -euo pipefail
 die() { printf '%s\n' "$*" >&2; exit 1; }
 
 [[ $# == 1 && $1 =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "Usage: ${0##*/} DEVICE"
+project=$PWD
 device_dir=devices/$1
 source "$device_dir/device.conf"
 source "$device_dir/boot.conf"
 source "$device_dir/rootfs.conf"
 source scripts/lib/boot-args
+source scripts/lib/rootfs
 
 [[ $DEVICE_STATUS =~ ^(active|maintenance|eol)$ ]] || die "Invalid DEVICE_STATUS: $DEVICE_STATUS"
 [[ $KERNEL_TAG =~ ^v([0-9]+\.[0-9]+)(\.[0-9]+)?$ ]] || die "Invalid KERNEL_TAG: $KERNEL_TAG"
@@ -28,21 +30,13 @@ boot_cmdline bringup >/dev/null
 boot_cmdline production >/dev/null
 [[ $ROOTFS_SECTOR_SIZE == 4096 ]] || die "Expected 4096-byte Btrfs sectors for the 4 KiB image layout"
 
-# BusyBox sh and the production USB service read the same settings.
-sh -n "$device_dir/$BOOT_USB_CONFIG"
-# shellcheck source=/dev/null
-source "$device_dir/$BOOT_USB_CONFIG"
-[[ -n $USB_UDC && -n $USB_PRODUCT && -n $USB_NCM_HOST_MAC && -n $USB_NCM_DEV_MAC &&
-   $USB_NCM_HOST_MAC != "$USB_NCM_DEV_MAC" ]] || die "Invalid USB gadget settings"
-grep -Fqx "Address=$USB_NCM_ADDRESS" "$device_dir"/overlay/etc/systemd/network/*.network ||
-    die "USB debug address differs between the initramfs and production network configuration"
-
 for input in initramfs/devices.list initramfs/bringup/{inittab,bringup-init,ram-setup,usb-debug,usb-console} \
     initramfs/production/init; do
     [[ -s $input ]] || die "Missing initramfs input: $input"
 done
-python3 scripts/check-image-inputs "$device_dir" "$BOOT_WLAN_MANIFEST" "$BOOT_WLAN_TARGET" \
-    "$ROOTFS_ACCELERATOR_MANIFEST" --wlan-source "$BOOT_WLAN_SOURCE"
+unit_root=$(mktemp -d)
+trap 'rm -rf -- "$unit_root"' EXIT
+stage_rootfs_files "$unit_root"
 
 actionlint .github/workflows/*.yml
 python_files=()
@@ -72,17 +66,8 @@ for file in scripts/lib/* "$device_dir"/*.conf; do
 done
 shellcheck -x -a -P "$device_dir" --severity=info "${shell_files[@]}"
 
-# Resolve service commands against the same paths used in the image.
-unit_root=$(mktemp -d)
-trap 'rm -rf -- "$unit_root"' EXIT
-unit_dir=$device_dir/overlay/etc/systemd/system
-units=("$unit_dir"/*.service)
+units=("$unit_root"/etc/systemd/system/*.service)
 install -Dm644 -t "$unit_root/usr/lib/systemd/system" /usr/lib/systemd/system/*.target
-install -Dm644 -t "$unit_root/etc/systemd/system" "${units[@]}"
-for tool in "$device_dir"/tools/*; do
-    [[ -f $tool ]] || continue
-    install -Dm755 "$tool" "$unit_root/usr/lib/$1/${tool##*/}"
-done
 systemctl --root="$unit_root" --no-reload --quiet enable "${ROOTFS_SERVICES[@]}"
 systemd-analyze verify --root="$unit_root" --man=no --generators=no --recursive-errors=no \
     "${units[@]##*/}"

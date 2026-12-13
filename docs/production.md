@@ -4,7 +4,7 @@ Build both images on the x86_64 host. Portable service settings live in [rootfs/
 
 ## Host build
 
-The [rootfs configuration](../devices/alioth/rootfs.conf) selects the Btrfs sector size, accelerator manifest and board services. After installing packages, the builder applies the portable server files followed by the board overlay, including the [mount table](../devices/alioth/overlay/etc/fstab) and [USB network settings](../devices/alioth/overlay/etc/systemd/network/30-usb-debug.network). It enables the selected services with `systemctl --root` using each unit's `[Install]` section.
+The [rootfs configuration](../devices/alioth/rootfs.conf) selects the Btrfs sector size, accelerator manifest and board services. After installing packages, the builder uses the [same installation plan as CI](../scripts/lib/rootfs) for server files, board files and tools. Each destination has one owner. The board overlay supplies the [mount table](../devices/alioth/overlay/etc/fstab), [iwd settings](../devices/alioth/overlay/etc/iwd/main.conf) and [USB network settings](../devices/alioth/overlay/etc/systemd/network/30-usb-debug.network). The builder enables the selected services with `systemctl --root` using each unit's `[Install]` section.
 
 Follow the [kernel setup](../README.md#构建内核), [shared image preparation](../README.md#镜像共用依赖) and [production build commands](../README.md#构建生产镜像). Prepare the stock [WLAN files](../devices/alioth/server-hardware.md#firmware-input) and both upstream and stock [accelerator firmware](../devices/alioth/acceleration.md#firmware-staging) under `sources/reference/`.
 

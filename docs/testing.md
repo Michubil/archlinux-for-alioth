@@ -25,7 +25,7 @@ sudo pacman -S --needed actionlint python ruff shellcheck systemd
 
 - Actionlint checks workflows. ShellCheck reports failures at `info` and above, including sourced libraries in the context of their callers. Ruff checks Python syntax, imports, common bug patterns and return paths. Host entry points under `scripts/` must be executable.
 - The checker verifies device metadata, boot arguments, required initramfs inputs and the shared [device list](../initramfs/devices.list). Firmware manifests require two relative paths per line, LF endings and unique destinations across both manifests and the signed regulatory database.
-- The checker validates the headless production console, 4 KiB sector setting, four Btrfs mounts with `x-systemd.growfs` on `/`, INI syntax and USB address agreement between profiles. It stages board units and tools in a temporary root, enables the services listed in [rootfs.conf](../devices/alioth/rootfs.conf) and runs `systemd-analyze verify`.
+- The checker validates the 4 KiB sector setting, four Btrfs mounts with `x-systemd.growfs` on `/`, INI syntax and the address of `debug0` across profiles. It stages both overlays and the board tools in a temporary root through the [production installer](../scripts/lib/rootfs), enables the services listed in [rootfs.conf](../devices/alioth/rootfs.conf) and runs `systemd-analyze verify`.
 - Both packers and CI use [boot_cmdline](../scripts/lib/boot-args) to check PID 1 and console order (`tty0` then `ttyGS0` for RAM, `ttynull` for production). ABL supplies `root=` and `androidboot.slot_suffix=`. The production image passes the root partition via `alioth.rootdev`.
 
 ### Kernel and image checks
