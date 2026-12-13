@@ -8,13 +8,13 @@ The [build script](../scripts/build-kernel) sets `ARCH=arm64 LLVM=1 LLVM_IAS=1` 
 
 ## Kernel profiles
 
-Both profiles use little-endian 4 KiB AArch64. The [common fragments](../config/kernel/) cover base, server, media and security. The [hardware fragment](../devices/alioth/config/hardware.config) applies to both profiles, while [bringup.config](../devices/alioth/config/bringup.config) adds diagnostics, the USB gadget serial console (`ttyGS0`) and the `simpledrm` framebuffer console (`tty0`). `production` keeps `CONFIG_VT` off via `allnoconfig`.
+Both profiles use little-endian 4 KiB AArch64. The [common fragments](../config/kernel/) cover base, server, media and security. The [hardware fragment](../devices/alioth/config/hardware.config) applies to both profiles, while [bringup.config](../devices/alioth/config/bringup.config) adds diagnostics, the USB ACM function and serial console (`ttyGS0`) and the `simpledrm` framebuffer console (`tty0`). `production` keeps `CONFIG_VT` off via `allnoconfig`.
 
 ### Built-in and module boundaries
 
 | Availability | Components |
 | --- | --- |
-| Built in | SoC and PMIC providers, UFS/SCSI, GPT, Btrfs, EXT4 (for read-only `persist`), QCA6390 (`# CONFIG_CFG80211_DEFAULT_PS is not set`), USB2 Type-C/ConfigFS gadget, watchdog, Pstore/Ramoops, and panic auto-reboot (`CONFIG_PANIC_ON_OOPS=y`, `CONFIG_PANIC_TIMEOUT=10`). Early WLAN needs stock board data and signed cfg80211 files in the initramfs. [Server hardware](../devices/alioth/server-hardware.md) |
+| Built in | SoC and PMIC providers, UFS/SCSI, GPT, Btrfs, EXT4 (for read-only `persist`), QCA6390 (`# CONFIG_CFG80211_DEFAULT_PS is not set`), USB2 Type-C/ConfigFS NCM gadget, watchdog, Pstore/Ramoops, and panic auto-reboot (`CONFIG_PANIC_ON_OOPS=y`, `CONFIG_PANIC_TIMEOUT=10`). Early WLAN needs stock board data and signed cfg80211 files in the initramfs. [Server hardware](../devices/alioth/server-hardware.md) |
 | Accelerator modules | MSM Adreno (with GMU wake-up and VM fence timeout fixes), Venus, PAS remoteproc, SMEM GLINK, sysmon and FastRPC. MSM display controllers stay disabled. The built-in Type-C HPD bridge selects its KMS helper through the device patch. [Acceleration](../devices/alioth/acceleration.md) · [HPD patch](../devices/alioth/patches/0003-drm-bridge-select-kms-helper-for-aux-hpd.patch) |
 | Service modules | ZRAM with Zstd, OverlayFS, bridge, veth, TUN, autofs and NFSv4. Copy the matching dependency set for use in a RAM image. |
 
@@ -23,7 +23,7 @@ Both profiles use little-endian 4 KiB AArch64. The [common fragments](../config/
 - Both boot images use gzip initramfs archives. Alioth selects GPT partition parsing and disables the DOS partition parser. The server uses Btrfs for local storage. The board enables ext4 to read the factory WLAN MAC from `persist`. [Production storage](production.md#storage-migration-and-recovery)
 - Keep the native systemd and Docker container interfaces, cgroup v2 (with freezer and eBPF device filtering), namespaces, seccomp and local OverlayFS storage. Retain `nftables` (`inet`/`ipv4`/`ipv6`), `nft_compat` (`iptables-nft` xtables compatibility), `br_netfilter`, conntrack, NAT, `bridge`/`veth` and `TUN`. NFSv4.2 is available for optional NAS mounts after local boot. [systemd requirements](https://github.com/systemd/systemd/blob/main/README#requirements)
 - Keep AF_ALG hash/skcipher, MD5 and DES/CBC for the iwd startup probes. Use the signed cfg80211 database. [iwd startup checks](https://kernel.googlesource.com/pub/scm/network/wireless/iwd/+/refs/heads/master/src/main.c)
-- Keep Venus with Iris disabled for SM8250 Main 10 decode. Use the DTSI's dedicated CMA pool for the ADSP remote heap. [Accelerator choices](../devices/alioth/acceleration.md)
+- Keep Venus with Iris disabled for SM8250 Main 10 decode. The [upstream ADSP fix](../devices/alioth/patches/0006-arm64-dts-qcom-sm8250-make-adsp-remote-heap-no-map.patch) keeps Linux allocations out of the FastRPC heap after the DSP takes ownership. [Accelerator choices](../devices/alioth/acceleration.md)
 - Keep Landlock, Yama, restricted unprivileged kernel logs and BPF, strict mappings, randomization and stack protection. Hardened Usercopy is compiled in with checks off by default until enabled on the kernel command line. ARM32 compatibility, Binder and unused mobile peripherals stay out of the profiles.
 
 ### C dialect and diagnostics

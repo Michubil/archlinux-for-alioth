@@ -2,6 +2,23 @@
 ["/soc@0/pinctrl@f100000"]
 gpio-reserved-ranges = [28, 4, 40, 4]
 
+["/soc@0/spmi@c440000/pmic@0/pon@800"]
+mode-bootloader = [2]
+mode-recovery = [1]
+
+# simpledrm uses one frame at the start of the stock 35 MiB splash region.
+["/chosen/framebuffer@9c000000"]
+compatible = "simple-framebuffer"
+reg = [0, 0x9c000000, 0, 10368000]
+width = [1080]
+height = [2400]
+stride = [4320]
+format = "a8r8g8b8"
+
+["/reserved-memory/memory@9c000000"]
+reg = [0, 0x9c000000, 0, 0x02300000]
+no-map = []
+
 ["/reserved-memory/ramoops@b0000000"]
 compatible = "ramoops"
 reg = [0, 0xb0000000, 0, 0x00100000]
@@ -15,6 +32,11 @@ reg = [0, 0x86e00000, 0, 0x00500000]
 
 ["/reserved-memory/memory@8bb00000"]
 reg = [0, 0x8bb00000, 0, 0x02500000]
+
+# FastRPC assigns the entire heap to the ADSP when the channel probes.
+["/reserved-memory/adsp-rpc-remote-heap"]
+no-map = []
+size = [0, 0x00800000]
 
 ["/reserved-memory/memory@87800000"]
 reg = [0, 0x87800000, 0, 0x01400000]

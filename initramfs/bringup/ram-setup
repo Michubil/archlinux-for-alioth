@@ -15,6 +15,3 @@ fi
 
 ip link set lo up
 printf '<6>bringup: RAM init on %s\n' "$(uname -r)" > /dev/kmsg
-while IFS= read -r line; do
-    [ -z "$line" ] || printf '<6>bringup: partitions: %s\n' "$line" > /dev/kmsg
-done < /proc/partitions

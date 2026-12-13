@@ -1,6 +1,6 @@
 # Alioth research sources
 
-Linux Stable `v7.3.7` is the build baseline. Vendor and community revisions provide board and firmware evidence.
+[device.conf](../device.conf) pins the Linux Stable release and commit used by both profiles. Vendor and community revisions provide board and firmware evidence.
 
 ## Source revisions
 
@@ -8,7 +8,7 @@ Linux Stable `v7.3.7` is the build baseline. Vendor and community revisions prov
 
 | Source | Revision and local working location | Role |
 | --- | --- | --- |
-| [Linux Stable](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/) | `v7.3.7`, commit `c75c928bb4af01748aa107d9fb254e7ac79c49a9`; `sources/linux/` | Formal source, DT bindings, drivers and Kconfig. `arch/arm64/boot/dts/qcom/sm8250.dtsi` provides the SoC baseline. |
+| [Linux Stable](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/) | `sources/linux/` at `KERNEL_TAG` | Formal source, DT bindings, drivers and Kconfig. `arch/arm64/boot/dts/qcom/sm8250.dtsi` provides the SoC baseline. |
 | [MiCode kernel](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/tree/2fdca387269615872d4ff798e8da7d33345c1338) | `alioth-r-oss`, commit `2fdca387269615872d4ff798e8da7d33345c1338`; `sources/reference/micode-linux/` | Xiaomi Android R kernel, Linux 4.19.113. `arch/arm64/configs/vendor/alioth_user_defconfig` and vendor drivers document the original interfaces. |
 | [MiCode device tree](https://github.com/MiCode/kernel_devicetree/tree/e9e9c91d27f4e0a4a32e30c43d7a04f13aafb7f8/qcom) | `alioth-r-oss`, commit `e9e9c91d27f4e0a4a32e30c43d7a04f13aafb7f8`; `sources/reference/micode-devicetree/` | `qcom/Makefile`, `alioth-sm8250-overlay.dts` and its includes identify the board layering. The `qcom/` copy is the one referenced by the Makefile. |
 | [Xiaomi HyperOS fastboot archive](https://cdnorg.d.miui.com/OS1.0.3.0.TKHCNXM/alioth_images_OS1.0.3.0.TKHCNXM_20240201.0000.00_13.0_cn_6d1ee9d6df.tgz) | Redmi K40 China `OS1.0.3.0.TKHCNXM`, Android 13, 2024-02-01. Full 5,867,997,574-byte archive in `sources/reference/firmware/`. | Stock images and firmware. [Download index](https://xmfirmwareupdater.com/hyperos/alioth/stable/OS1.0.3.0.TKHCNXM/) |

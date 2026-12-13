@@ -6,7 +6,7 @@ The first successful slot B boot on the China Redmi K40 (`M2012K11AC`, `OS1.0.3.
 
 Verified ABL layout: AOSP header v0, 4096-byte pages, kernel offset `0x00008000`, ramdisk offset `0x02000000` (32 MiB, required to clear the ~18.5 MiB uncompressed `Image`), and tags offset `0x00000100`. The payloads are `gzip(Image)` followed by the raw `sm8250-xiaomi-alioth.dtb`, and a separate gzip `newc` initramfs. Second stage, OS version and patch level are zero, and the image is unsigned. [Device configuration](../devices/alioth/boot.conf)
 
-ABL supplies the live FDT, RAM banks, reservations, ramdisk extent and final command line. The image passes `rdinit=/sbin/bringup-init console=tty0 console=ttyGS0 loglevel=7`, giving early boot output on the panel via `simpledrm` (`tty0`) and a root shell on USB ACM (`ttyGS0`) once ConfigFS binds. On the target handset's ABL, `boot_a`/`boot_b` are 192 MiB and `max-download-size` is 768 MiB; the packer enforces a 128 MiB cap (`BOOT_MAX_BYTES`).
+ABL supplies the live FDT, RAM banks, reservations, ramdisk extent and final command line. The image passes `rdinit=/sbin/bringup-init console=tty0 console=ttyGS0 reboot=warm loglevel=7`, giving early boot output on the panel via `simpledrm` (`tty0`) and a root shell on USB ACM (`ttyGS0`) once ConfigFS binds. On the target handset's ABL, `boot_a`/`boot_b` are 192 MiB and `max-download-size` is 768 MiB; the packer enforces a 128 MiB cap (`BOOT_MAX_BYTES`).
 
 The installed Alioth ABL blocks `fastboot boot` while the active slot retains its stock DTBO. The verified path loads the kernel and initramfs from slot B, then runs entirely in RAM. The first successful boot used an erased `dtbo_b` and preserved Android on slot A. [Boot evidence](../devices/alioth/research/target-unit.md#first-mainline-bring-up-slot-b-737-alioth-bringup)
 
@@ -18,7 +18,7 @@ Use an Ed25519 identity in a persistent private directory outside the project. F
 
 Find `boot.img`, the kernel payload, DTB, initramfs, build log and package list in `out/alioth/<tag>/bringup/boot-image/`. The initramfs relies on built-in drivers and includes the K11A WLAN firmware and signed regulatory database.
 
-BusyBox PID 1 mounts virtual and RAM filesystems and enumerates UFS without mounting Android volumes or changing slot state. The packer copies the [board USB settings](../devices/alioth/overlay/etc/default/alioth-usb-ncm) into `/etc/usb-debug.conf`. The gadget waits for `a600000.usb` and binds composite USB NCM (`192.168.77.2/30`, key-only Dropbear SSH) and ACM (`/dev/ttyACM0`, direct root shell).
+BusyBox PID 1 mounts virtual and RAM filesystems. Inspect the enumerated UFS partitions with `cat /proc/partitions` from the RAM shell. The packer copies the [board USB settings](../devices/alioth/overlay/etc/default/alioth-usb-ncm) into `/etc/usb-debug.conf`. The gadget waits for `a600000.usb` and binds composite USB NCM (`192.168.77.2/30`, key-only Dropbear SSH) and ACM (`/dev/ttyACM0`, direct root shell). ACM starts independently while the NCM script waits for the first carrier event and a stable carrier-up count.
 
 ## Deploying to inactive slot B
 
@@ -35,6 +35,8 @@ fastboot getvar slot-successful:a
 ```
 
 Stop if the slot state is unknown or differs. Preserve all slot A partitions. Confirm the latest [bring-up build](../README.md#构建-bring-up-启动镜像) succeeded for the pinned tag in [device.conf](../devices/alioth/device.conf). A failed build can leave an earlier `boot.img` at the same path.
+
+On this handset, `fastboot --set-active=a` clears the success flag for A. Let Android on A finish booting and mark itself successful. Return to Fastboot and repeat the three checks before updating B.
 
 ### Initial setup
 
@@ -77,6 +79,16 @@ ssh -F devices/alioth/config/bringup-ssh.conf -o 'ProxyCommand=ssh -W %h:%p nas'
 
 For the ACM serial console, open `/dev/ttyACM0` on the NAS at `115200` baud (`picocom --baud 115200 /dev/ttyACM0`) and press Enter.
 
+If NCM receives packets but its transmit count stays at zero, check `cat /proc/net/dev` over ACM. On the handset, cycle only the debug interface and check the address before retrying SSH.
+
+```sh
+ip link set dev debug0 down
+ip link set dev debug0 up
+ip addr show dev debug0
+```
+
+After a warm restart, check `/sys/fs/pstore/` for `console-ramoops-0` and `dmesg-ramoops-0`. Compare the previous boot's timestamps with the captured log. A cold restart can clear these records.
+
 ## Factory Wi-Fi address in RAM
 
 The first mainline boot registered `wlan0` with an all-zero address. During an authorized Wi-Fi session, use the RAM shell over USB before starting wireless authentication. The [factory address reader](../devices/alioth/tools/alioth-wlan-mac) mounts `persist` with `ro,noload`, reads `/wlan_mac.bin` and unmounts it before returning the address.
@@ -91,7 +103,7 @@ The first mainline boot registered `wlan0` with an all-zero address. During an a
 )
 ```
 
-The interface change lasts until reboot. Verify 5 GHz association, traffic and reconnect during [P1 functional acceptance](testing.md#before-storage-migration).
+The interface change lasts until reboot. Verify persistent provisioning, 5 GHz association, traffic and reconnect on the [installed system](testing.md#functional-hardware).
 
 ## Recovery
 

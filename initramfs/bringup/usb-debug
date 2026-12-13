@@ -80,8 +80,20 @@ if [ ! -e /run/usb-gadget-ready ]; then
     log 6 "gadget bound to $USB_UDC"
 fi
 
-step='configuring the NCM link'
 iface=$(cat "$ncm/ifname")
+# Linux cdc_ncm briefly selects the data interface and resets it during
+# negotiation. Keep TX idle until the host has finished switching settings.
+step='waiting for the NCM data interface'
+carrier_count=/sys/class/net/$iface/carrier_up_count
+while :; do
+    count=$(cat "$carrier_count")
+    sleep 1
+    if [ "$count" -gt 0 ] && [ "$count" = "$(cat "$carrier_count")" ]; then
+        break
+    fi
+done
+
+step='configuring the NCM link'
 ip link set dev "$iface" up
 ip addr replace "$USB_NCM_ADDRESS" dev "$iface"
 log 6 "$iface uses $USB_NCM_ADDRESS"
