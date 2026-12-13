@@ -12,10 +12,9 @@ source scripts/lib/boot-args
 source scripts/lib/rootfs
 
 load_kernel_config
-source "$device_dir/rootfs.conf"
+load_rootfs_config
 boot_cmdline bringup >/dev/null
 boot_cmdline production >/dev/null
-[[ $ROOTFS_SECTOR_SIZE == 4096 ]] || die "Expected 4096-byte Btrfs sectors for the 4 KiB image layout"
 
 for input in initramfs/devices.list initramfs/bringup/{inittab,bringup-init,ram-setup,usb-debug,usb-console} \
     initramfs/production/init; do
@@ -23,7 +22,7 @@ for input in initramfs/devices.list initramfs/bringup/{inittab,bringup-init,ram-
 done
 unit_root=$(mktemp -d)
 trap 'rm -rf -- "$unit_root"' EXIT
-stage_rootfs_files "$unit_root"
+stage_rootfs_files "$unit_root" ci
 
 actionlint .github/workflows/*.yml
 python_files=()

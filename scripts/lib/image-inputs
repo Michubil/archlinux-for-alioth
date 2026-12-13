@@ -44,8 +44,6 @@ prepare_image_build() {
     kbuild=$output/kbuild
     state=$output/kernel-build.state
 
-    stock=$project/sources/reference/firmware/stock
-
     # Open the kernel builder's lock without creating root-owned files under sudo.
     [[ -f $release_dir/.build.lock ]] || die "Run scripts/build-kernel $device $profile first"
     exec 9<"$release_dir/.build.lock"
@@ -54,17 +52,7 @@ prepare_image_build() {
     kernel_release=$(< "$kbuild/include/config/kernel.release")
 }
 
-install_firmware_manifest() {
-    local manifest=$1 source_dir=$2 destination=$3
-    local name target
-    while read -r name target; do
-        install -Dm0644 "$source_dir/$name" "$destination/$target"
-    done < "$device_dir/$manifest"
-}
-
 install_wlan_firmware() {
-    local firmware=$1
-    local regdb=${REGDB_DIR:-/usr/lib/firmware}
-    install_firmware_manifest "$BOOT_WLAN_MANIFEST" "$stock/$BOOT_WLAN_SOURCE" "$firmware/$BOOT_WLAN_TARGET"
-    install -m0644 "$regdb/regulatory.db" "$regdb/regulatory.db.p7s" "$firmware/"
+    python3.14 "$project/scripts/check-image-inputs" "$device_dir" "$BOOT_WLAN_MANIFEST" "$BOOT_WLAN_TARGET" \
+        --wlan-source "$BOOT_WLAN_SOURCE" --stage-firmware "$1"
 }

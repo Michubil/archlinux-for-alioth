@@ -61,7 +61,7 @@ if [[ -n $wifi_psk ]]; then
 fi
 
 prepare_image_build "$device" production
-source "$device_dir/rootfs.conf"
+load_rootfs_config
 
 alarm_cache=$project/out/toolchain/archlinuxarm
 alarm_mirror=${ALARM_MIRROR_URL:-https://fl.us.mirror.archlinuxarm.org/os}
@@ -161,10 +161,7 @@ ln -sfnT ../run/systemd/resolve/stub-resolv.conf "$mnt/etc/resolv.conf"
 # Install production kernel modules and board-selected firmware.
 install -d "$mnt/usr/lib/modules/$kernel_release"
 cp -a "$output/modules/lib/modules/$kernel_release/." "$mnt/usr/lib/modules/$kernel_release/"
-install_wlan_firmware "$mnt/usr/lib/firmware"
-install_firmware_manifest "$ROOTFS_ACCELERATOR_MANIFEST" "$project/sources/reference" "$mnt/usr/lib/firmware"
-
-stage_rootfs_files "$mnt" --check-firmware
+stage_rootfs_files "$mnt" production
 
 printf '%s\n' "$hostname" > "$mnt/etc/hostname"
 

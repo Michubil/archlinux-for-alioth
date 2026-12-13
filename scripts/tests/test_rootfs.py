@@ -14,23 +14,36 @@ class RootfsTest(unittest.TestCase):
         (base / "devices").mkdir()
         self.board = BOARD.copy(base / "devices/alioth")
         self.root = base / "target"
-        self.sqe = self.root / "usr/lib/firmware/qcom/a650_sqe.fw"
+        self.reference = base / "sources/reference"
+        self.sqe = self.reference / "linux-firmware/qcom/a650_sqe.fw"
         self.sqe.parent.mkdir(parents=True)
         # First eight bytes of the upstream SQE file, enough to read the version.
         self.sqe.write_bytes(bytes.fromhex("00000000 12d16d01"))
+        self.accelerators = self.board / "firmware/k11a-acceleration.files"
+        self.accelerators.write_text("linux-firmware/qcom/a650_sqe.fw qcom/a650_sqe.fw\n", encoding="utf-8")
+        (self.reference / "regulatory.db").touch()
+        (self.reference / "regulatory.db.p7s").touch()
+        wlan = self.reference / "firmware/stock/modem-reference/image/qca6390"
+        wlan.mkdir(parents=True)
+        for name in ("amss20.bin", "m3.bin", "bd_k11a.elf"):
+            (wlan / name).touch()
 
-    def stage(self) -> subprocess.CompletedProcess[str]:
+    def stage(self, *, boot: bool = False) -> subprocess.CompletedProcess[str]:
         script = """
             project=$PWD
             device_dir=$1
+            export REGDB_DIR=$3
             source scripts/lib/image-inputs
             source scripts/lib/rootfs
             source "$device_dir/boot.conf"
-            source "$device_dir/rootfs.conf"
-            stage_rootfs_files "$2" --check-firmware
+            load_rootfs_config
         """
+        if boot:
+            script += 'install_wlan_firmware "$2/lib/firmware"'
+        else:
+            script += 'stage_rootfs_files "$2" production'
         return subprocess.run(
-            ["bash", "-euo", "pipefail", "-c", script, "stage", self.board, self.root],
+            ["bash", "-euo", "pipefail", "-c", script, "stage", self.board, self.root, self.reference],
             cwd=PROJECT,
             check=False,
             capture_output=True,
@@ -40,6 +53,9 @@ class RootfsTest(unittest.TestCase):
     def test_current_board_inputs(self) -> None:
         result = self.stage()
         self.assertEqual(result.returncode, 0, result.stderr)
+        installed = self.root / "usr/lib/firmware"
+        self.assertEqual((installed / "qcom/a650_sqe.fw").read_bytes(), self.sqe.read_bytes())
+        self.assertTrue((installed / "ath11k/QCA6390/hw2.0/board.bin").is_file())
 
     def test_overlay_cannot_publish_machine_identity(self) -> None:
         for overlay, name in (
@@ -57,6 +73,40 @@ class RootfsTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(name, result.stderr)
                 self.assertFalse((self.root / name).exists())
+
+    def test_overlay_cannot_replace_firmware(self) -> None:
+        override = self.server / "usr/lib/firmware/qcom/a650_sqe.fw"
+        override.parent.mkdir(parents=True)
+        override.write_bytes(self.sqe.read_bytes())
+        result = self.stage()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("firmware manifest", result.stderr)
+
+    def test_duplicate_wlan_target_fails_before_copy(self) -> None:
+        manifest = self.board / "firmware/qca6390-k11a.files"
+        manifest.write_text("amss20.bin amss.bin\nm3.bin amss.bin\n", encoding="utf-8")
+        for boot, directory in ((True, "lib"), (False, "usr/lib")):
+            with self.subTest(boot=boot):
+                result = self.stage(boot=boot)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("duplicate firmware destination", result.stderr)
+                self.assertFalse((self.root / directory / "firmware/ath11k/QCA6390/hw2.0/amss.bin").exists())
+
+    def test_wlan_board_data_must_not_be_shadowed(self) -> None:
+        manifest = self.board / "firmware/qca6390-k11a.files"
+        original = manifest.read_text(encoding="utf-8")
+        manifest.write_text(original + "bd_k11a.elf board-2.bin\n", encoding="utf-8")
+        result = self.stage(boot=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("board-2.bin", result.stderr)
+
+    def test_rootfs_detects_board_data_from_base_system(self) -> None:
+        generic = self.root / "usr/lib/firmware/ath11k/QCA6390/hw2.0/board-2.bin"
+        generic.parent.mkdir(parents=True)
+        generic.touch()
+        result = self.stage()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("board-2.bin", result.stderr)
 
     def test_nas_mount_must_allow_offline_boot(self) -> None:
         fstab = self.board / "overlay/etc/fstab"
@@ -96,7 +146,7 @@ class RootfsTest(unittest.TestCase):
         self.assertIn("0x095", result.stderr)
 
     def test_require_installed_sqe(self) -> None:
-        self.sqe.unlink()
+        self.accelerators.write_text("linux-firmware/qcom/a650_sqe.fw qcom/wrong.fw\n", encoding="utf-8")
         result = self.stage()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("a650_sqe.fw", result.stderr)

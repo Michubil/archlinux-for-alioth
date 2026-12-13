@@ -1,20 +1,22 @@
 #!/usr/bin/env python3.14
-"""Validate tracked image inputs and optionally stage the checked rootfs files."""
+"""Validate and stage firmware and rootfs inputs for Alioth images."""
 
 import argparse
 import configparser
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
+type FilePlan = dict[Path, tuple[Path, str]]
 
-def relative_path(value):
+
+def relative_path(value: str) -> bool:
     return all(part not in {"", ".", ".."} for part in value.split("/"))
 
 
-def check_manifest(path, prefix, destinations):
-    # Bash read uses LF records and splits the two paths on spaces or tabs.
+def add_manifest(files: FilePlan, path: Path, source: Path, prefix: Path) -> None:
     lines = path.read_bytes().decode("utf-8").splitlines(keepends=True)
     if not lines:
         raise ValueError(f"{path}: empty firmware manifest")
@@ -23,15 +25,37 @@ def check_manifest(path, prefix, destinations):
         if not fields or not all(relative_path(field) for field in fields.groups()):
             raise ValueError(f"{path}:{number}: expected two relative firmware paths and an LF newline")
         target = prefix / fields[2]
-        if target in destinations:
+        if target in files:
             raise ValueError(f"{path}:{number}: duplicate firmware destination {target}")
-        destinations.add(target)
+        files[target] = (source / fields[1], "0644")
 
 
-def rootfs_files(device_dir):
+def firmware_files(args: argparse.Namespace) -> FilePlan:
+    reference = args.device_dir.parent.parent / "sources/reference"
+    regdb = Path(os.environ.get("REGDB_DIR") or "/usr/lib/firmware")
+    files = {Path(name): (regdb / name, "0644") for name in ("regulatory.db", "regulatory.db.p7s")}
+    wlan = reference / "firmware/stock" / (args.wlan_source or "")
+    target = Path(args.wlan_target)
+    add_manifest(files, args.device_dir / args.wlan_manifest, wlan, target)
+    if target / "board.bin" not in files:
+        raise ValueError(f"{args.wlan_manifest}: supply the board-specific board.bin")
+    if args.accelerator_manifest:
+        add_manifest(files, args.device_dir / args.accelerator_manifest, reference, Path())
+    # ath11k tries API 2 before falling back to the handset's board.bin.
+    generic = target / "board-2.bin"
+    if generic in files or (args.stage_firmware and (args.stage_firmware / generic).exists()):
+        raise ValueError(f"Remove {generic} from the image inputs to keep the board-specific board.bin active")
+    return files
+
+
+def install_files(files: FilePlan, root: Path) -> None:
+    for target, (source, mode) in files.items():
+        subprocess.run(["install", "-Dm", mode, "--", source, root / target], check=True)
+
+
+def rootfs_files(device_dir: Path) -> FilePlan:
     server = device_dir.parent.parent / "rootfs/server"
-    files = {}
-
+    files: FilePlan = {}
     # Provision these at image creation or first boot, outside the shared overlays.
     provisioned = (
         "etc/hostname",
@@ -43,7 +67,9 @@ def rootfs_files(device_dir):
         "var/lib/iwd/**",
     )
 
-    def add(target, source, mode):
+    def add(target: Path, source: Path, mode: str) -> None:
+        if target.is_relative_to("usr/lib/firmware") or target.is_relative_to("lib/firmware"):
+            raise ValueError(f"{source}: use a firmware manifest for /{target}")
         if any(target.full_match(pattern) for pattern in provisioned):
             raise ValueError(
                 f"{source}: remove /{target} from the overlay. Use build-rootfs options or first-boot provisioning."
@@ -66,7 +92,7 @@ def rootfs_files(device_dir):
     return files
 
 
-def check_slot_confirmation(device, files):
+def check_slot_confirmation(device: str, files: FilePlan) -> None:
     marker = f"{device}-mark-slot-successful"
     read_only = r"""["']?\s+--(?:status|print-active|dry-run)(?=$|[\s)"';&|<>])"""
     unqualified = re.compile(rf"{re.escape(marker)}\b(?!{read_only})")
@@ -143,28 +169,33 @@ def check_fstab(fstab: Path, device: str) -> None:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("device_dir", type=Path)
     parser.add_argument("wlan_manifest")
     parser.add_argument("wlan_target")
-    parser.add_argument("accelerator_manifest")
+    parser.add_argument("accelerator_manifest", nargs="?")
     parser.add_argument("--wlan-source")
     parser.add_argument("--usb-address")
     parser.add_argument("--stage-root", type=Path)
+    parser.add_argument("--stage-firmware", type=Path)
     args = parser.parse_args()
+    if args.stage_firmware and not args.wlan_source:
+        parser.error("--stage-firmware requires --wlan-source")
+    if not args.accelerator_manifest and (args.stage_root or not args.stage_firmware):
+        parser.error("rootfs checks require the accelerator manifest")
     try:
         paths = (args.wlan_manifest, args.wlan_source, args.wlan_target, args.accelerator_manifest)
         if not all(relative_path(path) for path in paths if path is not None):
             raise ValueError("Firmware paths must be relative")
-        targets = {Path("regulatory.db"), Path("regulatory.db.p7s")}
-        check_manifest(args.device_dir / args.wlan_manifest, Path(args.wlan_target), targets)
-        check_manifest(args.device_dir / args.accelerator_manifest, Path(), targets)
-        files = rootfs_files(args.device_dir)
-        check_slot_confirmation(args.device_dir.name, files)
-        check_server(args.device_dir, files, args.usb_address)
-        if args.stage_root:
-            for target, (source, mode) in files.items():
-                subprocess.run(["install", "-Dm", mode, "--", source, args.stage_root / target], check=True)
+        firmware = firmware_files(args)
+        if args.accelerator_manifest:
+            files = rootfs_files(args.device_dir)
+            check_slot_confirmation(args.device_dir.name, files)
+            check_server(args.device_dir, files, args.usb_address)
+            if args.stage_root:
+                install_files(files, args.stage_root)
+        if args.stage_firmware:
+            install_files(firmware, args.stage_firmware)
     except subprocess.CalledProcessError as error:
         sys.exit(error.returncode)
     except (OSError, ValueError, configparser.Error) as error:

@@ -82,7 +82,7 @@ pack_boot_image() {
     local userspace_cache=$project/out/toolchain/alpine-v3.25
     local tools=$userspace_cache/aarch64/files
     local tool
-    for tool in mkbootimg unpack_bootimg gzip cpio readelf fdtget; do
+    for tool in mkbootimg unpack_bootimg gzip cpio readelf fdtget python3.14; do
         command -v "$tool" >/dev/null || die "Required build tool missing: $tool"
     done
     [[ -f $userspace_cache/.prepare.lock ]] || die 'Run scripts/prepare-initramfs-userspace first'

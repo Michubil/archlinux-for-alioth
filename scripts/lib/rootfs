@@ -1,7 +1,20 @@
+load_rootfs_config() {
+    source "$device_dir/rootfs.conf"
+    [[ $ROOTFS_SECTOR_SIZE == 4096 ]] || die "$device_dir/rootfs.conf: use 4096-byte Btrfs sectors"
+}
+
 # Stage the same validated board files and tools in the CI root and the production image.
 stage_rootfs_files() {
     local root=$1
-    shift
+    local -a firmware_args=() board_args=()
+    case "$2" in
+        production)
+            firmware_args=(--stage-firmware "$root/usr/lib/firmware")
+            board_args=(--check-firmware)
+            ;;
+        ci) ;;
+        *) die "Unknown rootfs staging mode: $2" ;;
+    esac
     sh -n "$device_dir/$BOOT_USB_CONFIG"
     # shellcheck source=/dev/null
     source "$device_dir/$BOOT_USB_CONFIG"
@@ -9,6 +22,6 @@ stage_rootfs_files() {
        $USB_NCM_HOST_MAC != "$USB_NCM_DEV_MAC" ]] || die "Invalid USB gadget settings"
     python3.14 "$project/scripts/check-image-inputs" "$device_dir" "$BOOT_WLAN_MANIFEST" "$BOOT_WLAN_TARGET" \
         "$ROOTFS_ACCELERATOR_MANIFEST" --wlan-source "$BOOT_WLAN_SOURCE" \
-        --usb-address "$USB_NCM_ADDRESS" --stage-root "$root" || return
-    python3.14 "$device_dir/check-rootfs.py" "$root" "$@"
+        --usb-address "$USB_NCM_ADDRESS" --stage-root "$root" "${firmware_args[@]}" || return
+    python3.14 "$device_dir/check-rootfs.py" "$root" "${board_args[@]}"
 }
