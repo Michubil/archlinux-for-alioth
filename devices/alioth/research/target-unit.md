@@ -236,6 +236,20 @@ Four 18 s TCP transfers ran in RX, TX, TX, RX order from the phone's perspective
 
 The phone's drop and error counters stayed flat in all four windows. High DWC3 CPU use occurred in both directions. The scheduler warning appeared again at 870.366 s on this boot. The NAS drop counter alone does not locate the cause.
 
+### NCM interrupt processing
+
+On 2026-12-13, the DWC3 controller was the sole member of its IOMMU group. On the same boot, switching only that group to DMA-FQ reduced the threaded IRQ cost and more than doubled single-direction TCP throughput. The phone used the 480 Mbit/s USB link to the NAS. Both receivers checked repeating 64 KiB blocks and peer byte counts.
+
+| DWC3 policy | Window per direction | Phone RX / TX, Mbit/s | IRQ thread during RX / TX, % of one CPU | CPU0 busy during RX / TX, % |
+| --- | --- | --- | --- | --- |
+| DMA, CPU0 | 5 s | 126.51 / 126.39 | 99.86 / 98.84 | 100.00 / 99.78 |
+| DMA-FQ, CPU0 | 5 s | 308.64 / 335.28 | 71.69 / 73.05 | 69.34 / 69.11 |
+| DMA-FQ, CPU4 after reboot | 7 s | 310.38 / 334.63 | 67.19 / 68.10 | 0.14 / 1.29 |
+
+Full-duplex traffic still occupied 92.73% of CPU0 over 35 s with batching alone. The [NCM service script](../tools/alioth-usb-ncm) now selects CPUs 4–6 after gadget binding. After a normal restart the [USB rule](../overlay/etc/udev/rules.d/80-alioth-usb.rules) applied DMA-FQ, DWC3 ran on CPU4 and UFS interrupts stayed on CPU0.
+
+In a 40 s full-duplex retest, the phone received 839,188,480 bytes (166.74 Mbit/s) and sent 904,921,088 bytes (179.80 Mbit/s). CPU0 was 1.68% busy and CPU4 was 81.33% busy. The IRQ thread used 83.03% of one CPU by task accounting and accumulated zero ticks over a later five seconds at idle. Payloads and byte counts matched. Phone errors and drops stayed flat. NAS TX drops increased by 24. The scheduler warning appeared on the batching-only boot and was absent through this retest.
+
 ### Ten-minute mixed load
 
 Eight integer workers targeted 40% duty per CPU for 600 s. The storage checks below overlapped part of this run. Across 600 samples the busiest CPU temperature sensor had a median of 43.4 °C and peaked at 62.8 °C. Board thermistors peaked at 36.1 °C. CPU cooling states stayed at zero. The maximum CPU reading fell to 33.3 °C after 20 s of recovery.
@@ -349,6 +363,6 @@ Separate `FASTRPC_IOCTL_GET_DSP_INFO` calls on `/dev/fastrpc-adsp` and `/dev/fas
 ## Remaining follow-ups
 
 1. Verify cold-start and delayed USB attachment, adapter removal and restoration, clean power-off and watchdog reset. Measure longer thermal and battery behavior on the intended production supply.
-2. Investigate CPU0 saturation, NAS TX drops and scheduler latency during sustained USB traffic.
+2. Investigate NAS TX drops and check scheduler latency under longer mixed USB and CPU loads.
 3. Repeat the direct SSH check after a prefix change.
 4. Investigate Venus drain and clock errors before sustained media runs. Check HDR processing and DSP application domains. [Accelerator acceptance](../acceleration.md#first-hardware-checks)

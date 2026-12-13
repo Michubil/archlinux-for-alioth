@@ -55,6 +55,10 @@ The kernel requests panic on oops and a 10-second panic timeout. The system conf
 | Networking | The [board iwd configuration](../devices/alioth/overlay/etc/iwd/main.conf) preserves the provisioned ath11k interface and disables Wi-Fi power saving. Networkd, resolved and timesyncd handle IP, DNS and time sync. | Confirm `iwctl station wlan0 show` finds a station after boot. Verify 5 GHz association, reconnect, power-save state, DNS and time sync without NAS. |
 | USB access | On UDC discovery, [usb-gadget.target](https://man7.org/linux/man-pages/man7/systemd.special.7.html) starts [Alioth NCM](../devices/alioth/overlay/etc/systemd/system/alioth-usb-ncm.service). The service retries failed gadget setup after 15 seconds. Networkd configures `debug0` at `192.168.77.2/30` with `ConfigureWithoutCarrier=yes`. OpenSSH starts separately. | Verify key login and traffic in both directions with Wi-Fi unavailable. Check delayed attach and reconnect. A TX stall after a successful bind bypasses the service retry. |
 
+The [DWC3 rule](../devices/alioth/overlay/etc/udev/rules.d/80-alioth-usb.rules) batches IOTLB invalidations for the USB controller to reduce NCM interrupt processing. Check that `/sys/bus/platform/devices/a600000.usb/iommu_group/` contains only `a600000.usb` under `devices/` and reports `DMA-FQ` in `type`. The controller can retain DMA access to unmapped pages until the next flush. Remove the USB rule and reboot to restore strict invalidation.
+
+After binding the gadget, [alioth-usb-ncm](../devices/alioth/tools/alioth-usb-ncm) directs the DWC3 interrupt to CPUs 4–6, leaving CPU0 available for UFS completion. Check `/proc/interrupts` and `/proc/irq/*/dwc3/../effective_affinity_list` during transfers. Affinity tuning is optional for USB login.
+
 ## Manual slot confirmation
 
 The operator confirms each newly activated production slot over SSH. Bootloader retries remain limited until confirmation. On first boot, log in over USB, check that systemd reached `multi-user.target`, verify a write to the local Btrfs root and review the running slot before rebooting.

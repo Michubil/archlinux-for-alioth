@@ -1,0 +1,2 @@
+# Batch IOTLB invalidations on the DWC3 group during NCM transfers.
+ACTION=="add|bind", SUBSYSTEM=="platform", KERNEL=="a600000.usb", DRIVER=="dwc3", ATTR{iommu_group/type}=="DMA", ATTR{iommu_group/type}="DMA-FQ"

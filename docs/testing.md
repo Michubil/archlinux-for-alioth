@@ -60,7 +60,7 @@ Complete these checks and obtain explicit [storage migration authorization](prod
 
 Verify CPU frequency under load, sustained temperatures, adapter removal and restoration, clean shutdown and watchdog reset. Check cold-start USB attachment and sustained traffic. During authorized recovery exercises, record bootloader success and retry values, the actual fallback target and whether it can access the production filesystem.
 
-Record the supply's input current limit and battery current alongside temperatures. For full-duplex NCM, compare payload counts, interface drops at both ends and DWC3 IRQ thread CPU time during and after transfer. [Production measurements and pending checks](../devices/alioth/research/target-unit.md#production-p0-on-linux-738)
+Record the supply's input current limit and battery current alongside temperatures. For full-duplex NCM, compare payload counts, interface drops at both ends and DWC3 IRQ thread CPU time during and after transfer. Check the effective IRQ affinity and measure both CPU0 and the CPU handling DWC3. [Production measurements and pending checks](../devices/alioth/research/target-unit.md#production-p0-on-linux-738)
 
 ### Functional hardware
 

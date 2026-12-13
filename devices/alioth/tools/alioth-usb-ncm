@@ -52,8 +52,23 @@ start_gadget() {
     log "bound NCM gadget to $USB_UDC (host=$USB_NCM_HOST_MAC dev=$USB_NCM_DEV_MAC)"
 }
 
+set_irq_affinity() {
+    # DWC3 requests its IRQ at gadget bind. Use the performance cluster on Alioth.
+    local handlers=(/proc/irq/[0-9]*/dwc3)
+    if (( ${#handlers[@]} != 1 )) || [[ ! -d ${handlers[0]} ]]; then
+        log "cannot identify a unique DWC3 IRQ, keeping default affinity"
+        return 0
+    fi
+
+    printf '4-6\n' > "${handlers[0]%/*}/smp_affinity_list" ||
+        log "could not set DWC3 IRQ affinity"
+}
+
 case "${1:-}" in
-    start) start_gadget ;;
+    start)
+        start_gadget
+        set_irq_affinity
+        ;;
     stop) teardown ;;
     *) printf 'Usage: %s {start|stop}\n' "${0##*/}" >&2; exit 2 ;;
 esac
