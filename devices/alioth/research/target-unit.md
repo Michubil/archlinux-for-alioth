@@ -267,6 +267,25 @@ With `simple_ondemand`, 25 of 26 samples showed 300 MHz and two HS-G4 rate B lan
 
 The WDC SDINFDK4-128G (revision 1270, UFS 3.1) reported `wb_cur_buf=0xc00`, matching the shared WriteBooster allocation. Automatic background operations were enabled. In three consecutive 16 MiB reads, `bkops_status` and `exception_event_status` went from `0x2/0x4` to `0/0` after the first pass. The next two passes still measured 29.18 and 29.85 MiB/s with both values zero at their boundaries. [Community comparisons](sources.md#ufs-and-media)
 
+### UFS IOMMU batching
+
+On 2026-12-13, a CPU7 reader issued 64 synchronous 512 KiB direct reads from the start of `userdata`. The UFS monitor counted all 65,536 sectors. In Linux 7.3.8, `ufshcd_compl_one_cqe()` records completion before `ufshcd_release_scsi_cmd()` unmaps the DMA buffers. The monitor therefore excludes this part of the interrupt handler.
+
+| UFS IOMMU mode | Elapsed | UFS read busy | Median read latency | Throughput |
+| --- | ---: | ---: | ---: | ---: |
+| DMA | 1,075.9 ms | 47.0 ms | 16.54 ms | 29.74 MiB/s |
+| DMA-FQ | 269.1 ms | 56.8 ms | 4.01 ms | 118.90 MiB/s |
+
+Only `1d84000.ufshc` belonged to the group. Switching it to batched IOTLB invalidation reduced host-side time. The [udev rule](../overlay/etc/udev/rules.d/80-alioth-ufs.rules) reapplied `DMA-FQ` on a normal B-slot reboot. The USB controller reported `DMA`. The controller used `simple_ondemand` with a 37.5 MHz minimum. [Policy and rollback](../../../docs/production.md#storage-migration-and-recovery)
+
+| Direct read workload | Total read | Strict baseline, MiB/s | After reboot with DMA-FQ, MiB/s |
+| --- | ---: | ---: | ---: |
+| One reader, 128 KiB blocks | 128 MiB | 27.67 | 71.85 |
+| One reader, 1 MiB blocks | 256 MiB | 31.11 | 179.20 and 182.65 |
+| Four readers, disjoint 1 MiB blocks | 512 MiB | 31.87 | 192.68 |
+
+Reading the first 4 GiB in 1 MiB blocks took 25.55 s (160.29 MiB/s). The earlier 133.68 s run included concurrent CPU load. The SCSI error count stayed at 3 and timeouts stayed at zero during the retest. All Btrfs device error counters read zero. Write performance remains unmeasured.
+
 ## Production interface checks
 
 - **WLAN** — QCA6390 negotiated PCIe 5.0 GT/s ×1. The live address matched the saved MAC and `iw` reported power saving off while disconnected. The firmware directory contained only `board.bin` among the board files. The installed system had no iwd PSK profile.

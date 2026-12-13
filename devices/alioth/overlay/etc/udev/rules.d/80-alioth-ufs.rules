@@ -1,0 +1,2 @@
+# Batch IOTLB invalidations on the dedicated UFS group to shorten completion IRQs.
+ACTION=="add|bind", SUBSYSTEM=="platform", KERNEL=="1d84000.ufshc", DRIVER=="ufshcd-qcom", ATTR{iommu_group/type}=="DMA", ATTR{iommu_group/type}="DMA-FQ"

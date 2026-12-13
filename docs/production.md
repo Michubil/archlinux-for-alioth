@@ -30,6 +30,8 @@ The image contains one Btrfs filesystem for the existing GPT partition `PARTLABE
 
 The build uses 4096-byte Btrfs sectors and loop-device logical sectors. It selects `single` data, `dup` metadata, `no-holes`, `free-space-tree` and `block-group-tree`. The root mount uses `compress=zstd:1` and `noatime`. The kernel enables asynchronous discard when the device supports it. [Btrfs format options](https://btrfs.readthedocs.io/en/latest/mkfs.btrfs.html) · [Mount options](https://btrfs.readthedocs.io/en/latest/ch-mount-options.html)
 
+The [Alioth UFS rule](../devices/alioth/overlay/etc/udev/rules.d/80-alioth-ufs.rules) selects `DMA-FQ` on the dedicated UFS IOMMU group. Linux batches translation invalidations to reduce completion latency. DMA translation stays enabled, but the controller can retain access to unmapped pages until the next flush. Check `/sys/bus/platform/devices/1d84000.ufshc/iommu_group/type` after boot. To restore strict invalidation, remove the rule and reboot. Keep the root storage driver bound.
+
 **Writing the Btrfs image to the single shared `userdata` partition overwrites Android's F2FS filesystem and user data.** Selecting slot A changes the boot target and cannot restore the old filesystem. The [partition capture](../devices/alioth/research/target-unit.md) lists separate `boot_a` and `boot_b` partitions and one `userdata`.
 
 Complete [pre-migration checks](testing.md#before-storage-migration) and obtain explicit storage migration authorization before deploying to `userdata`. Preserve Android slot A and the existing filesystem throughout bring-up. Run [P0 stability checks](testing.md#p0-stability-on-the-installed-system) and [P1 workloads](testing.md#functional-hardware) from the installed system.
