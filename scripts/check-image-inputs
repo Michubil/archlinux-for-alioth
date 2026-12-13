@@ -51,6 +51,26 @@ def rootfs_files(device_dir):
     return files
 
 
+def check_slot_confirmation(device, files):
+    # The previous first-boot script assigned the marker to a shell variable.
+    # Require an explicit read-only mode at every packaged reference.
+    marker = f"{device}-mark-slot-successful"
+    read_only = r"""["']?\s+--(?:status|print-active|dry-run)\b"""
+    unqualified = re.compile(rf"{re.escape(marker)}\b(?!{read_only})")
+    for target, (source, _) in files.items():
+        if target == Path("usr/lib") / device / marker:
+            continue
+        lines = source.read_text(encoding="utf-8", errors="surrogateescape").splitlines()
+        for number, line in enumerate(lines, 1):
+            if line.lstrip().startswith(("#", ";")):
+                continue
+            if "--mark-successful" in line or unqualified.search(line):
+                raise ValueError(
+                    f"{source}:{number}: slot confirmation is manual. "
+                    f"Use {marker} --status, --print-active or --dry-run in the image."
+                )
+
+
 def check_server(device_dir, files, usb_address):
     board = device_dir / "overlay"
     fstab = Path("etc/fstab")
@@ -119,6 +139,7 @@ if __name__ == "__main__":
         check_manifest(args.device_dir / args.wlan_manifest, Path(args.wlan_target), targets)
         check_manifest(args.device_dir / args.accelerator_manifest, Path(), targets)
         files = rootfs_files(args.device_dir)
+        check_slot_confirmation(args.device_dir.name, files)
         check_server(args.device_dir, files, args.usb_address)
         if args.stage_root:
             for target, (source, mode) in files.items():

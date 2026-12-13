@@ -63,7 +63,7 @@ After binding the gadget, [alioth-usb-ncm](../devices/alioth/tools/alioth-usb-nc
 
 ## Manual slot confirmation
 
-The operator confirms each newly activated production slot over SSH. Bootloader retries remain limited until confirmation. On first boot, log in over USB, check that systemd reached `multi-user.target`, verify a write to the local Btrfs root and review the running slot before rebooting.
+The operator confirms each newly activated production slot over SSH. Bootloader retries remain limited until confirmation. On first boot, log in over USB, check that systemd reached `multi-user.target`, verify a write to the local Btrfs root and review the running slot before rebooting. [Image checks](../scripts/check-image-inputs) require packaged callers to specify a read-only mode directly alongside the slot tool name.
 
 Run these read-only commands as root on the handset.
 

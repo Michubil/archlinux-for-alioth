@@ -47,3 +47,4 @@
 | --- | --- |
 | Keep the profile's PID 1 and consoles in `boot.conf`. Leave `root=` and the slot suffix to ABL. | [boot_cmdline](scripts/lib/boot-args) supplies both boot packers and runs for both profiles in [check-project](scripts/check-project). |
 | Give each installed file one owner. Keep fstab, iwd and the USB debug network in the board overlay. | [rootfs_files and check_server](scripts/check-image-inputs) validate the installation plan shared by [CI and the rootfs builder](scripts/lib/rootfs). |
+| Confirm a production slot manually after [boot verification](docs/production.md#manual-slot-confirmation). Packaged callers must specify a read-only mode. | [check_slot_confirmation](scripts/check-image-inputs) checks overlay files and board tools. The [slot tool](devices/alioth/tools/alioth-mark-slot-successful) requires an explicit mode. |
