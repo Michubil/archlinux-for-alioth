@@ -1,0 +1,16 @@
+[Unit]
+Description=Restore system time from the calibrated PM8150 counter
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target time-set.target systemd-timesyncd.service shutdown.target
+Conflicts=shutdown.target
+ConditionPathExists=/var/lib/alioth-rtc/sample
+ConditionPathExists=/sys/class/rtc/rtc0/since_epoch
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/alioth/alioth-rtc restore
+CapabilityBoundingSet=CAP_SYS_TIME
+
+[Install]
+WantedBy=sysinit.target

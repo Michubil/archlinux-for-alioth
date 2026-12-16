@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for successful systemd-timesyncd updates
+
+[Path]
+PathChanged=/run/systemd/timesync/synchronized
+
+[Install]
+WantedBy=paths.target

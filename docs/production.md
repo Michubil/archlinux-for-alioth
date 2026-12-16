@@ -11,6 +11,14 @@ Follow the [kernel setup](../README.md#构建内核), [shared image preparation]
 - The [builder](../scripts/build-rootfs) needs root for loop mounts, Btrfs subvolumes and file ownership. Package installation uses QEMU and the host DNS settings. The installed system uses systemd-resolved.
 - Check `zramctl`, `swapon --show` and `sysctl vm.swappiness vm.page-cluster` against the [swap](../devices/alioth/overlay/etc/systemd/zram-generator.conf) and [VM settings](../devices/alioth/overlay/etc/sysctl.d/90-zram.conf) after boot.
 
+## Offline clock recovery
+
+The PM8150 RTC is a shared seconds counter, not a UTC clock. Neither profile sets the system clock from the raw value or writes it back. `/dev/rtc0` and `timedatectl` may still show 1970 for the hardware clock. Do not run `hwclock --hctosys` or `--systohc`.
+
+On production systems, `alioth-rtc-save.path` watches the timesyncd synchronization marker. The save service also runs at multi-user startup to cover an earlier sync. It records the RTC and UTC seconds together in `/var/lib/alioth-rtc/sample`. Before timesyncd starts on the next boot, `alioth-rtc-restore.service` advances the system clock by the elapsed counter time relative to that sample. It skips a missing sample, a backwards counter or a gap over 366 days. The first boot still needs NTP. Do not transfer the sample between phones.
+
+For an existing rootfs, install the [helper](../devices/alioth/tools/alioth-rtc) as `/usr/lib/alioth/alioth-rtc` (0755) and the three `alioth-rtc-*` [units](../devices/alioth/overlay/etc/systemd/system/) under `/etc/systemd/system/`. Reload systemd and enable all three units. A kernel-only update does not install them. After a synchronized boot, check the sample and compare `date -u` on an offline restart with an independent clock.
+
 ## Artifacts
 
 Build both images from the same `production` kernel build. If you rebuild the kernel between packaging steps, regenerate both images to keep the kernel and modules in sync.
