@@ -32,6 +32,14 @@
 	qcom,msm-id = <QCOM_ID_SM8250 0x20001>;
 	qcom,board-id = <44 0>;
 
+	/* Both K11A FMT and GY packs use the same design capacity. */
+	battery: battery {
+		compatible = "simple-battery";
+		device-chemistry = "lithium-ion-polymer";
+		charge-full-design-microamp-hours = <4520000>;
+		alert-celsius = <15 48>;
+	};
+
 	chosen {
 		#address-cells = <2>;
 		#size-cells = <2>;
@@ -505,6 +513,28 @@
 };
 
 &spmi_bus {
+	pmic@0 {
+		/* PM8150 SDAM2: only consume the Gen4 firmware history. */
+		nvram@b100 {
+			compatible = "qcom,spmi-sdam";
+			reg = <0xb100>;
+			#address-cells = <1>;
+			#size-cells = <1>;
+			ranges = <0 0xb100 0x100>;
+			read-only;
+
+			nvmem-layout {
+				compatible = "fixed-layout";
+				#address-cells = <1>;
+				#size-cells = <1>;
+
+				fg_history: fg-history@80 {
+					reg = <0x80 0x13>;
+				};
+			};
+		};
+	};
+
 	pmic@2 {
 		pm8150b_charger: charger@1000 {
 			compatible = "qcom,pm8150b-charger";
@@ -523,6 +553,9 @@
 				     <0x2 0x42 0x0 IRQ_TYPE_EDGE_BOTH>;
 			interrupt-names = "soc-ready", "msoc-delta", "batt-missing";
 			power-supplies = <&pm8150b_charger>;
+			monitored-battery = <&battery>;
+			nvmem-cells = <&fg_history>;
+			nvmem-cell-names = "fg-history";
 		};
 	};
 };

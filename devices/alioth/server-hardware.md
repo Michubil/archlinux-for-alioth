@@ -40,7 +40,13 @@ Repeat the [ten-download baseline](research/target-unit.md#wi-fi-download-baseli
 | `pm8150b-usb` | `present`, `online`, `status`, `input_current_limit`, `constant_charge_current` and `constant_charge_voltage` (live readings on target: `ONLINE=1`, `4400000` µV, `1500000` µA, `500000` µA ICL). |
 | `pm8150b-battery` | `present`, `status`, `capacity`, `voltage_now` and `current_now` (4520 mAh pack; live readings on target: `4416736` µV, `-1464` µA, `98`%). Charge current is positive. |
 
-SMB5 supplies read-only telemetry. The project has no charge-control policy, battery-temperature conversion or BQ25970 fast-charge integration. [Telemetry patch](patches/0002-power-supply-add-pm8150b-telemetry.patch)
+The table records the [original driver](patches/0002-power-supply-add-pm8150b-telemetry.patch). The [monitoring extension](patches/0011-power-supply-pm8150b-battery-monitoring.patch) adds the following interfaces pending handset verification:
+
+- `temp` uses the signed RRADC reading in whole degrees, reported in tenths of °C. Check it against an independent reference before using it for alerts. `health` reports SMB5 battery faults and thermal state, with additional cool/warm indications outside 15–48 °C. It does not measure capacity loss.
+- `power_now` uses a matching voltage/current pair and its shadow. Positive µW means net charging; negative means the pack supplies power even if USB is online. This is not USB input power. The kernel also exposes battery sensors through hwmon.
+- `charge_full_design` is 4,520,000 µAh for the stock Alioth pack. `charge_full` and `cycle_count` are snapshots of the last Gen4 learned capacity and average cycle buckets in PM8150 SDAM, not live learning or the pack authenticator's counter. Missing or rejected history yields no data. The record can be stale after a battery swap.
+
+The driver does not write SDAM, program charging thresholds, change USB current limits or enable BQ25970 fast charging.
 
 ## Thermal, power management and recovery
 

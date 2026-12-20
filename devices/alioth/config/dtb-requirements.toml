@@ -78,5 +78,23 @@ power-role = "sink"
 data-role = "device"
 pd-disable = []
 
+["/battery"]
+charge-full-design-microamp-hours = [4520000]
+alert-celsius = [15, 48]
+
+["/soc@0/spmi@c440000/pmic@0/nvram@b100"]
+read-only = []
+reg = [0xb100]
+
+["/soc@0/spmi@c440000/pmic@0/nvram@b100/nvmem-layout/fg-history@80"]
+reg = [0x80, 0x13]
+
+["/soc@0/spmi@c440000/pmic@2/battery@4000"]
+reg = [0x4000, 0x4100, 0x4200]
+monitored-battery = { target = "/battery" }
+power-supplies = { target = "/soc@0/spmi@c440000/pmic@2/charger@1000" }
+nvmem-cells = { target = "/soc@0/spmi@c440000/pmic@0/nvram@b100/nvmem-layout/fg-history@80" }
+nvmem-cell-names = "fg-history"
+
 ["/opp-table-cpu7/opp-3187200000"]
 opp-hz = [0, 3187200000]
