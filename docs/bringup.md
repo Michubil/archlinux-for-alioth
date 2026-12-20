@@ -4,9 +4,11 @@ The first successful slot B boot on the China Redmi K40 (`M2012K11AC`, `OS1.0.3.
 
 ## Boot chain and image format
 
-The [board configuration](../devices/alioth/boot.conf) defines the AOSP v0 header and payload offsets. The kernel payload contains `gzip(Image)` followed by the raw DTB. The separate gzip `newc` initramfs starts 32 MiB from the base so the decompressed kernel fits. The [packer](../scripts/lib/boot-image) checks the payload sizes and compares the unpacked contents.
+The [board configuration](../devices/alioth/boot.conf) defines the AOSP v0 header and payload offsets. The kernel payload contains `gzip(wrapper + Image)` followed by the raw DTB. The separate gzip `newc` initramfs starts 32 MiB from the base so the decompressed kernel fits. The [packer](../scripts/lib/boot-image) checks the payload sizes and compares the unpacked contents.
 
-Both profiles request a 2 MiB kernel offset rather than the stock 32 KiB. With `Image.text_offset` zero this leaves a 30 MiB window before the ramdisk. The builder checks the effective `Image` size including BSS, and the packer verifies the v0 kernel address. These checks cannot guarantee where ABL decompresses the kernel. On the first boot with the new layout, check the kernel log for `Kernel image misaligned at boot` before treating alignment as verified.
+ABL placed production #3 at `0xa0080000` despite the v0 header requesting +2 MiB. Both profiles now use a [wrapper](../scripts/wrap-arm64-image) following the [arm64 boot protocol](https://docs.kernel.org/arch/arm64/booting.html) and the [arm64 maintainers' suggestion](https://www.spinics.net/lists/kernel/msg5873936.html). Its header advertises +512 KiB. A single unconditional branch skips 1.5 MiB to the unchanged Linux Image, preserving the live FDT pointer in x0. The effective size includes the prefix and BSS; Linux still has 30 MiB before the ramdisk. This is a non-EFI path only.
+
+Verify the decompressed payload and then check `/proc/iomem` as root on the handset. With the same ABL base, expect `Kernel code` at `0xa0200000` and no `Kernel image misaligned at boot` in the current kernel log. A matching Android header alone is not proof of placement.
 
 ABL supplies the live FDT, RAM banks, reservations, ramdisk extent and final command line. The [RAM boot arguments](../scripts/lib/boot-args) enable early panel output via simpledrm, an ACM console after ConfigFS binds, and warm restarts for Ramoops retention.
 

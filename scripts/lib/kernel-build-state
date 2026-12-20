@@ -17,8 +17,8 @@ load_kernel_config() {
     [[ $BOOT_HEADER_VERSION == 0 ]] || die "Unsupported boot header version"
     ((BOOT_PAGE_SIZE > 0 && BOOT_MAX_BYTES > 0 && BOOT_RAMDISK_OFFSET > BOOT_KERNEL_OFFSET)) ||
         die "Invalid boot image dimensions"
-    (( (BOOT_BASE + BOOT_KERNEL_OFFSET) % 0x200000 == 0 )) ||
-        die 'The arm64 kernel load address must be 2 MiB aligned'
+    ((BOOT_BASE % 0x200000 == 0 && BOOT_KERNEL_OFFSET == 0x80000)) ||
+        die 'Alioth requires the legacy ABL entry at +512 KiB'
 }
 
 kernel_config_fragments() {
@@ -53,13 +53,10 @@ check_boot_builtins() {
 pack_kernel_payload() {
     local image=$1 dtb=$2 payload=$3
     local window=$((BOOT_RAMDISK_OFFSET - BOOT_KERNEL_OFFSET))
-    local raw_size gzip_size payload_size text_offset memory_size
-    # arm64 Image header: the in-memory footprint also includes BSS.
-    read -r text_offset memory_size < <(od -An -j8 -N16 -tu8 --endian=little "$image")
-    ((text_offset == 0 && memory_size > 0 && memory_size <= window)) ||
-        die "Invalid arm64 Image layout: text_offset=$text_offset, image_size=$memory_size, gap=$window"
+    local raw_size gzip_size payload_size
     raw_size=$(stat -c %s "$image")
-    gzip -n -9 -c "$image" > "$payload"
+    python3.14 "$project/scripts/wrap-arm64-image" "$image" "$BOOT_KERNEL_OFFSET" "$window" |
+        gzip -n -9 -c > "$payload" || die 'Could not wrap the arm64 Image'
     gzip_size=$(stat -c %s "$payload")
     cat "$dtb" >> "$payload"
     payload_size=$(stat -c %s "$payload")
@@ -83,7 +80,7 @@ kernel_inputs_state() (
     commit=$(git -C "$project/sources/linux" rev-parse --verify "refs/tags/$KERNEL_TAG^{commit}") || exit
     printf 'device=%s\0profile=%s\0tag=%s\0commit=%s\0' "$device" "$profile" "$KERNEL_TAG" "$commit" || exit
     kernel_file_state "$project/scripts/build-kernel" "$project/scripts/prepare-dtschema" \
-        "$project/scripts/check-kernel-dtb" \
+        "$project/scripts/check-kernel-dtb" "$project/scripts/wrap-arm64-image" \
         "$project/scripts/lib/kernel-build-state" "$device_dir/device.conf" "$device_dir/boot.conf" \
         "$device_dir/$KERNEL_DTB_REQUIREMENTS" "${fragments[@]}" \
         "$device_dir"/patches/*.patch "$device_dir/dts/${dts_name%.dtb}.dts"
