@@ -423,6 +423,14 @@ Both 4K HEVC encode runs reported a 366 MHz clock request that rounded to 507 MH
 
 Separate `FASTRPC_IOCTL_GET_DSP_INFO` calls on `/dev/fastrpc-adsp` and `/dev/fastrpc-cdsp` returned distinct capability data. Attribute 6 returned 52326 and 36710 respectively. Linux caches the capability array after the initial query per channel. Both remote processors remained running. Signed ADSP and unsigned CDSP application workloads and restart behavior remain pending.
 
+## Production #4: kernel placement and RTC (2026-12-20)
+
+The slot B update from `7.3.8-alioth-production` #3 to #4 passed byte-for-byte readback (10,510,336 bytes). All 53 installed modules matched the staged files. After the restart, both boot slots still reported `successful=1`, `unbootable=0`; B remained active with seven retries. The root was `/dev/sda35[/@]`, mounted read-write.
+
+- **Placement:** #3 requested +2 MiB in the Android header but `/proc/iomem` showed `Kernel code` at `0xa0080000`. With the +512 KiB wrapper and 1.5 MiB branch, #4 reported `a0200000-a0ffffff` and no kernel misalignment warning.
+- **Time:** The restore service used the #3 sample and set UTC to `11:29:43` at 14.402 s. It finished at 15.405 s, before timesyncd started. First NTP sync completed at 25.875 s. At 19:34:36 local, `timedatectl` showed both UTC and RTC at `11:34:36`; `raw_seconds` was `9929495`, while `since_epoch` and `date +%s` both returned `1797766476`. This was a network-connected restart, not a sustained offline or battery-loss test.
+- **Services:** SSH and WLAN returned. At five minutes systemd reported no failed units, all five Docker containers were running, and the four local application endpoints returned HTTP 200. The unrelated `pkcs8_key_parser` module lookup failure remains in the boot journal.
+
 ## Remaining follow-ups
 
 1. Verify cold-start and delayed USB attachment, adapter removal and restoration, clean power-off and watchdog reset. Measure longer thermal and battery behavior on the intended production supply.
