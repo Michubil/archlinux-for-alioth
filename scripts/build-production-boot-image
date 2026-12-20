@@ -15,7 +15,7 @@ install_profile() {
     install -d "$root/newroot" "$root/etc"
     printf '%s\n' "$device" > "$root/etc/device"
     install -m 0755 "$project/initramfs/production/init" "$root/init"
-    for name in sh mount umount mkdir cat grep sleep switch_root reboot; do
+    for name in sh mount umount mkdir cat dd grep sleep switch_root reboot; do
         ln -s busybox "$root/bin/$name"
     done
 }

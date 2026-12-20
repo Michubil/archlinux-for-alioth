@@ -10,6 +10,8 @@ For upgrades, fetch the official Linux Stable tag into `sources/linux/`. Set `JO
 
 [Shared Kconfig](../config/kernel/) and [Alioth hardware](../devices/alioth/config/hardware.config) apply to both profiles. [Bring-up](../devices/alioth/config/bringup.config) adds panel and USB serial diagnostics for a RAM session. To load a module there, copy its dependencies from the matching build.
 
+[Production](../devices/alioth/config/production.config) uses simplefb so the initramfs can [clear the boot logo](production.md#boot-display) with the virtual console disabled.
+
 - Early WLAN initialization needs the [board firmware](../devices/alioth/server-hardware.md#firmware-input) in the initramfs. Reading the factory MAC from `persist` requires ext4 even with a Btrfs root.
 - The [server fragment](../config/kernel/server.config) includes algorithms [iwd probes at startup](https://kernel.googlesource.com/pub/scm/network/wireless/iwd/+/refs/heads/master/src/main.c).
 - The Type-C bridge needs a [KMS helper](../devices/alioth/patches/0003-drm-bridge-select-kms-helper-for-aux-hpd.patch) even on a headless system. The [ADSP fix](../devices/alioth/patches/0006-arm64-dts-qcom-sm8250-make-adsp-remote-heap-no-map.patch) protects the FastRPC heap after ownership transfers to the DSP. [Accelerator choices](../devices/alioth/acceleration.md)

@@ -30,6 +30,18 @@ fail() {
     exit 1
 }
 
+clear_splash() {
+    for fb in /sys/class/graphics/fb[0-9]*; do
+        [ -c "/dev/${fb##*/}" ] || continue
+        read -r name < "$fb/name" && [ "$name" = simple ] || continue
+        read -r stride < "$fb/stride" || return 1
+        IFS=, read -r _ height < "$fb/virtual_size" || return 1
+        dd if=/dev/zero of="/dev/${fb##*/}" bs="$stride" count="$height"
+        return
+    done
+    return 1
+}
+
 by_partlabel() {
     for u in /sys/class/block/*/uevent; do
         [ -f "$u" ] || continue
@@ -48,6 +60,7 @@ rootsubvol=""
 rescue=0
 
 read -r device < /etc/device && [ -n "$device" ] || fail 'missing device name'
+clear_splash || log 'could not clear the bootloader splash'
 read -r cmdline < /proc/cmdline
 set -f
 for arg in $cmdline; do

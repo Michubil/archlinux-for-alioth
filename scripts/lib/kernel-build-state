@@ -24,10 +24,8 @@ load_kernel_config() {
 kernel_config_fragments() {
     local common=$project/config/kernel
     fragments=("$common/base.config" "$common/server.config" "$common/media.config"
-        "$common/security.config" "$device_dir/config/hardware.config")
-    if [[ $profile == bringup ]]; then
-        fragments+=("$device_dir/config/bringup.config")
-    fi
+        "$common/security.config" "$device_dir/config/hardware.config"
+        "$device_dir/config/$profile.config")
 }
 
 check_boot_builtins() {

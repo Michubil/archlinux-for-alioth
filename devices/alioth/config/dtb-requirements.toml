@@ -11,7 +11,7 @@ gpio-reserved-ranges = [28, 4, 40, 4]
 mode-bootloader = [2]
 mode-recovery = [1]
 
-# simpledrm uses one frame at the start of the stock 35 MiB splash region.
+# Both profiles use one frame at the start of the stock 35 MiB splash region.
 ["/chosen/framebuffer@9c000000"]
 compatible = "simple-framebuffer"
 reg = [0, 0x9c000000, 0, 10368000]

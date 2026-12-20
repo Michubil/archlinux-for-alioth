@@ -45,4 +45,5 @@ QCA6390 PCIe trained at Gen2 x1. On the first boot, `ath11k_pci` registered `wla
 
 ## Out-of-scope peripherals
 
-- Display (`1080x2400` panel, used only via ABL `simple-framebuffer` in `bringup`), touch, QCA6390 Bluetooth (shares WLAN PMU), camera/CCI, PM8150L flash, fingerprint (`Truly/fpc`), NFC, external SDX55 cellular modem, audio/CS35L41, haptics, IR and accessory sensors remain outside the server scope while retaining shared dependencies and reserved memory.
+- Both profiles use the ABL `simple-framebuffer` (1080×2400). Bring-up displays diagnostics. [Production](../../../docs/production.md#boot-display) clears the splash. Native panel control remains outside the server scope.
+- Touch, QCA6390 Bluetooth (shares WLAN PMU), camera/CCI, PM8150L flash, fingerprint (`Truly/fpc`), NFC, external SDX55 cellular modem, audio/CS35L41, haptics, IR and accessory sensors remain outside the server scope while retaining shared dependencies and reserved memory.

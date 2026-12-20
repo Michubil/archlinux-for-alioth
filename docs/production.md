@@ -11,6 +11,10 @@ Follow the [kernel setup](../README.md#构建内核), [shared image preparation]
 - The [builder](../scripts/build-rootfs) needs root for loop mounts, Btrfs subvolumes and file ownership. Package installation uses QEMU and the host DNS settings. The installed system uses systemd-resolved.
 - Check `zramctl`, `swapon --show` and `sysctl vm.swappiness vm.page-cluster` against the [swap](../devices/alioth/overlay/etc/systemd/zram-generator.conf) and [VM settings](../devices/alioth/overlay/etc/sysctl.d/90-zram.conf) after boot.
 
+## Boot display
+
+The [production initramfs](../initramfs/production/init) writes one black frame through simplefb before waiting for the root partition. The console stays on `ttynull`. The panel can remain powered while black. If the framebuffer is unavailable or the write fails, boot continues and the kernel log records `could not clear the bootloader splash`. Rebuild both the production kernel and boot image to apply this change.
+
 ## Offline clock recovery
 
 The PM8150 RTC is a shared seconds counter, not a UTC clock. Like [postmarketOS on Alioth](https://github.com/nasaarmas/pmaports-alioth/blob/HEAD/device-xiaomi-alioth/APKBUILD), keep a per-device calibration on disk. Do not assume another SM8250 board's SDAM cell is available: [SteamOS for Alioth](https://github.com/xmkxabc/steamosforalioth/blob/HEAD/docs/alioth.md) reports a roughly 64-year error with that layout.
