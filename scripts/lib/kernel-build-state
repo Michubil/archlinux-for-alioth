@@ -17,6 +17,8 @@ load_kernel_config() {
     [[ $BOOT_HEADER_VERSION == 0 ]] || die "Unsupported boot header version"
     ((BOOT_PAGE_SIZE > 0 && BOOT_MAX_BYTES > 0 && BOOT_RAMDISK_OFFSET > BOOT_KERNEL_OFFSET)) ||
         die "Invalid boot image dimensions"
+    (( (BOOT_BASE + BOOT_KERNEL_OFFSET) % 0x200000 == 0 )) ||
+        die 'The arm64 kernel load address must be 2 MiB aligned'
 }
 
 kernel_config_fragments() {
@@ -51,7 +53,11 @@ check_boot_builtins() {
 pack_kernel_payload() {
     local image=$1 dtb=$2 payload=$3
     local window=$((BOOT_RAMDISK_OFFSET - BOOT_KERNEL_OFFSET))
-    local raw_size gzip_size payload_size
+    local raw_size gzip_size payload_size text_offset memory_size
+    # arm64 Image header: the in-memory footprint also includes BSS.
+    read -r text_offset memory_size < <(od -An -j8 -N16 -tu8 --endian=little "$image")
+    ((text_offset == 0 && memory_size > 0 && memory_size <= window)) ||
+        die "Invalid arm64 Image layout: text_offset=$text_offset, image_size=$memory_size, gap=$window"
     raw_size=$(stat -c %s "$image")
     gzip -n -9 -c "$image" > "$payload"
     gzip_size=$(stat -c %s "$payload")

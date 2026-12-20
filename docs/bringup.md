@@ -6,6 +6,8 @@ The first successful slot B boot on the China Redmi K40 (`M2012K11AC`, `OS1.0.3.
 
 The [board configuration](../devices/alioth/boot.conf) defines the AOSP v0 header and payload offsets. The kernel payload contains `gzip(Image)` followed by the raw DTB. The separate gzip `newc` initramfs starts 32 MiB from the base so the decompressed kernel fits. The [packer](../scripts/lib/boot-image) checks the payload sizes and compares the unpacked contents.
 
+Both profiles request a 2 MiB kernel offset rather than the stock 32 KiB. With `Image.text_offset` zero this leaves a 30 MiB window before the ramdisk. The builder checks the effective `Image` size including BSS, and the packer verifies the v0 kernel address. These checks cannot guarantee where ABL decompresses the kernel. On the first boot with the new layout, check the kernel log for `Kernel image misaligned at boot` before treating alignment as verified.
+
 ABL supplies the live FDT, RAM banks, reservations, ramdisk extent and final command line. The [RAM boot arguments](../scripts/lib/boot-args) enable early panel output via simpledrm, an ACM console after ConfigFS binds, and warm restarts for Ramoops retention.
 
 The installed Alioth ABL blocks `fastboot boot` while the active slot retains its stock DTBO. The verified path loads the kernel and initramfs from slot B, then runs entirely in RAM. The first successful boot used an erased `dtbo_b` and preserved Android on slot A. [Boot evidence](../devices/alioth/research/target-unit.md#first-mainline-bring-up-slot-b-737-alioth-bringup)

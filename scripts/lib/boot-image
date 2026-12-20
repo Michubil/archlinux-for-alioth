@@ -36,7 +36,7 @@ assemble_boot_image() {
     local firmware=$root/lib/firmware
     local image=$kbuild/arch/arm64/boot/Image
     local dtb=$kbuild/arch/arm64/boot/dts/$KERNEL_DTB
-    local image_size compatible
+    local image_size compatible kernel_addr
 
     printf 'Device %s, Linux %s (%s), stock reference %s\n' "$device" "$kernel_release" "$profile" "$BOOT_REFERENCE"
     install_busybox "$root" "$tools"
@@ -61,6 +61,9 @@ assemble_boot_image() {
     image_size=$(stat -c %s "$stage/boot.img")
     ((image_size > 0 && image_size <= BOOT_MAX_BYTES && image_size % BOOT_PAGE_SIZE == 0)) ||
         die "Boot image size or alignment is invalid: $image_size bytes"
+    # Android v0: kernel_addr follows the eight-byte magic and kernel_size.
+    kernel_addr=$(od -An -j12 -N4 -tu4 --endian=little "$stage/boot.img")
+    ((kernel_addr == BOOT_BASE + BOOT_KERNEL_OFFSET)) || die 'Unexpected kernel address in boot.img'
     run unpack_bootimg --boot_img "$stage/boot.img" --out "$stage/unpacked"
     cmp "$stage/Image.gz-dtb" "$stage/unpacked/kernel"
     cmp "$stage/initramfs.cpio.gz" "$stage/unpacked/ramdisk"
