@@ -9,7 +9,7 @@ Type=oneshot
 StateDirectory=alioth-rtc
 StateDirectoryMode=0700
 ExecStart=/usr/lib/alioth/alioth-rtc save
-CapabilityBoundingSet=
+CapabilityBoundingSet=CAP_SYS_TIME
 
 [Install]
 # Also capture a sync that preceded activation of the path unit.

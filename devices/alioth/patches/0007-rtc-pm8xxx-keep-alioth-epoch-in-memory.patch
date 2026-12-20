@@ -1,0 +1,90 @@
+Subject: [PATCH] rtc: pm8xxx: Keep the Alioth epoch correction in memory
+
+Alioth has a running PM8150 seconds counter but no verified offset cell.
+Use the existing alarm and time conversion paths with a volatile offset
+when there is no hardware write or persistent offset backend. Expose the
+raw counter for the rootfs calibration service so repeated NTP updates
+never persist an already corrected reading as the next raw baseline.
+
+diff --git a/drivers/rtc/rtc-pm8xxx.c b/drivers/rtc/rtc-pm8xxx.c
+--- a/drivers/rtc/rtc-pm8xxx.c
++++ b/drivers/rtc/rtc-pm8xxx.c
+@@ -66,6 +66,7 @@
+  * @nvmem_cell:		nvmem cell for offset
+  * @offset:		offset from epoch in seconds
+  * @offset_dirty:	offset needs to be stored on shutdown
++ * @volatile_offset:	keep the epoch correction in RAM only
+  */
+ struct pm8xxx_rtc {
+ 	struct rtc_device *rtc;
+@@ -79,6 +80,7 @@ struct pm8xxx_rtc {
+ 	struct nvmem_cell *nvmem_cell;
+ 	u32 offset;
+ 	bool offset_dirty;
++	bool volatile_offset;
+ };
+ 
+ #ifdef CONFIG_EFI
+@@ -240,13 +242,36 @@ static int pm8xxx_rtc_read_raw(struct pm8xxx_rtc *rtc_dd, u32 *secs)
+ 	return 0;
+ }
+ 
++static ssize_t raw_seconds_show(struct device *dev,
++				struct device_attribute *attr, char *buf)
++{
++	struct pm8xxx_rtc *rtc_dd = dev_get_drvdata(dev->parent);
++	u32 secs;
++	int rc;
++
++	rtc_lock(rtc_dd->rtc);
++	rc = pm8xxx_rtc_read_raw(rtc_dd, &secs);
++	rtc_unlock(rtc_dd->rtc);
++	if (rc)
++		return rc;
++
++	return sysfs_emit(buf, "%u\n", secs);
++}
++static DEVICE_ATTR_RO(raw_seconds);
++
++static struct attribute *pm8xxx_volatile_attrs[] = {
++	&dev_attr_raw_seconds.attr,
++	NULL,
++};
++ATTRIBUTE_GROUPS(pm8xxx_volatile);
++
+ static int pm8xxx_rtc_update_offset(struct pm8xxx_rtc *rtc_dd, u32 secs)
+ {
+ 	u32 raw_secs;
+ 	u32 offset;
+ 	int rc;
+ 
+-	if (!rtc_dd->nvmem_cell && !rtc_dd->use_uefi)
++	if (!rtc_dd->nvmem_cell && !rtc_dd->use_uefi && !rtc_dd->volatile_offset)
+ 		return -ENODEV;
+ 
+ 	rc = pm8xxx_rtc_read_raw(rtc_dd, &raw_secs);
+@@ -258,6 +283,9 @@ static int pm8xxx_rtc_update_offset(struct pm8xxx_rtc *rtc_dd, u32 secs)
+ 	if (offset == rtc_dd->offset)
+ 		return 0;
+ 
++	if (rtc_dd->volatile_offset)
++		goto out;
++
+ 	/*
+ 	 * Reduce flash wear by deferring updates due to clock drift until
+ 	 * shutdown.
+@@ -640,6 +668,14 @@ static int pm8xxx_rtc_probe(struct platform_device *pdev)
+ 	rtc_dd->rtc->ops = &pm8xxx_rtc_ops;
+ 	rtc_dd->rtc->range_max = U32_MAX;
+ 
++	if (!rtc_dd->allow_set_time && !rtc_dd->nvmem_cell && !rtc_dd->use_uefi &&
++	    of_machine_is_compatible("xiaomi,alioth")) {
++		rtc_dd->volatile_offset = true;
++		rc = rtc_add_groups(rtc_dd->rtc, pm8xxx_volatile_groups);
++		if (rc)
++			return rc;
++	}
++
+ 	if (rtc_dd->alarm_irq) {
+ 		rc = devm_request_any_context_irq(&pdev->dev, rtc_dd->alarm_irq,
+ 						  pm8xxx_alarm_trigger,

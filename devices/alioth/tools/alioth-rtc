@@ -1,9 +1,15 @@
 #!/bin/bash
-# Keep Android's PM8150 counter intact. Only the Linux system clock is adjusted.
+# Persist the uncorrected PM8150 counter even after the RTC starts reporting UTC.
 set -eu
 
 state=/var/lib/alioth-rtc/sample
-read -r counter < /sys/class/rtc/rtc0/since_epoch
+rtc=/sys/class/rtc/rtc0
+if [[ -r $rtc/raw_seconds ]]; then
+    read -r counter < "$rtc/raw_seconds"
+else
+    # Production #3 exposes only the uncorrected counter.
+    read -r counter < "$rtc/since_epoch"
+fi
 now=$(date +%s)
 
 case ${1:-} in
@@ -22,8 +28,16 @@ case ${1:-} in
         # Reject a reset counter or a change of epoch by another OS.
         (( elapsed >= 0 && elapsed <= 366 * 86400 )) || exit 0
         estimate=$((utc + elapsed))
-        (( estimate > now && estimate <= 4294967295 )) || exit 0
-        date -u --set="@$estimate"
+        (( estimate <= 4294967295 )) || exit 0
+        if (( estimate > now )); then
+            date -u --set="@$estimate"
+        fi
         ;;
     *) exit 2 ;;
 esac
+
+# This attribute exists only for the driver's RAM-only RTC_SET_TIME backend.
+# Never attempt a hardware write on a kernel without that guarantee.
+if [[ -r $rtc/raw_seconds ]]; then
+    hwclock --rtc=/dev/rtc0 --systohc --utc --noadjfile
+fi
