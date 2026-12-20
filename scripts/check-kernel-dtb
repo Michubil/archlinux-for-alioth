@@ -64,6 +64,17 @@ def check_properties(tree, requirements):
             prop = tree.getprop(node, name, quiet=(libfdt.NOTFOUND,))
             if isinstance(prop, int):
                 raise ValueError(f"missing {path}: {name}")
+            if isinstance(expected, dict):
+                # Compare a single phandle by target, not by dtc's generated number.
+                target = expected.get("target")
+                if set(expected) != {"target"} or not isinstance(target, str):
+                    raise ValueError(f"{path}: invalid phandle requirement for {name}")
+                provider = tree.path_offset(target, quiet=(libfdt.NOTFOUND,))
+                if provider < 0 or not tree.get_phandle(provider):
+                    raise ValueError(f"{path}: missing phandle target {target} for {name}")
+                if prop.as_uint32_list() != [tree.get_phandle(provider)]:
+                    raise ValueError(f"{path}: {name} must reference {target}")
+                continue
             actual = prop.as_str() if isinstance(expected, str) else prop.as_uint32_list()
             if actual != expected:
                 raise ValueError(f"{path}: {name} expected {expected!r}, found {actual!r}")

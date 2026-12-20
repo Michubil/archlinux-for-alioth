@@ -1,0 +1,70 @@
+Subject: [PATCH] PCI: qcom: Request only described controller rails on SM8250
+
+The QMP PHY owns the analog supplies on Alioth. The QCA6390 has its
+own PMU instead of a 3.3 V slot supply. Keep regulator enable, unwind
+and teardown symmetric for controllers with zero, one or two supplies.
+
+diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc/pcie-qcom.c
+index 13c172b..bef8dd5 100644
+--- a/drivers/pci/controller/dwc/pcie-qcom.c
++++ b/drivers/pci/controller/dwc/pcie-qcom.c
+@@ -236,6 +236,7 @@ struct qcom_pcie_resources_2_4_0 {
+ struct qcom_pcie_resources_2_7_0 {
+ 	struct clk_bulk_data *clks;
+ 	int num_clks;
++	int num_supplies;
+ 	struct regulator_bulk_data supplies[QCOM_PCIE_2_7_0_MAX_SUPPLIES];
+ 	struct reset_control *rst;
+ };
+@@ -998,16 +999,20 @@ static int qcom_pcie_get_resources_2_7_0(struct qcom_pcie *pcie)
+ 	struct qcom_pcie_resources_2_7_0 *res = &pcie->res.v2_7_0;
+ 	struct dw_pcie *pci = pcie->pci;
+ 	struct device *dev = pci->dev;
++	bool sm8250 = of_device_is_compatible(dev->of_node, "qcom,pcie-sm8250");
+ 	int ret;
+ 
+ 	res->rst = devm_reset_control_array_get_exclusive(dev);
+ 	if (IS_ERR(res->rst))
+ 		return PTR_ERR(res->rst);
+ 
+-	res->supplies[0].supply = "vdda";
+-	res->supplies[1].supply = "vddpe-3v3";
+-	ret = devm_regulator_bulk_get(dev, ARRAY_SIZE(res->supplies),
+-				      res->supplies);
++	/* SM8250 can power the PHY and endpoint through their own drivers. */
++	res->num_supplies = 0;
++	if (!sm8250 || of_property_present(dev->of_node, "vdda-supply"))
++		res->supplies[res->num_supplies++].supply = "vdda";
++	if (!sm8250 || of_property_present(dev->of_node, "vddpe-3v3-supply"))
++		res->supplies[res->num_supplies++].supply = "vddpe-3v3";
++	ret = devm_regulator_bulk_get(dev, res->num_supplies, res->supplies);
+ 	if (ret)
+ 		return ret;
+ 
+@@ -1028,7 +1033,7 @@ static int qcom_pcie_init_2_7_0(struct qcom_pcie *pcie)
+ 	u32 val;
+ 	int ret;
+ 
+-	ret = regulator_bulk_enable(ARRAY_SIZE(res->supplies), res->supplies);
++	ret = regulator_bulk_enable(res->num_supplies, res->supplies);
+ 	if (ret < 0) {
+ 		dev_err(dev, "cannot enable regulators\n");
+ 		return ret;
+@@ -1089,7 +1094,7 @@ static int qcom_pcie_init_2_7_0(struct qcom_pcie *pcie)
+ err_disable_clocks:
+ 	clk_bulk_disable_unprepare(res->num_clks, res->clks);
+ err_disable_regulators:
+-	regulator_bulk_disable(ARRAY_SIZE(res->supplies), res->supplies);
++	regulator_bulk_disable(res->num_supplies, res->supplies);
+ 
+ 	return ret;
+ }
+@@ -1138,7 +1143,7 @@ static void qcom_pcie_deinit_2_7_0(struct qcom_pcie *pcie)
+ 
+ 	clk_bulk_disable_unprepare(res->num_clks, res->clks);
+ 
+-	regulator_bulk_disable(ARRAY_SIZE(res->supplies), res->supplies);
++	regulator_bulk_disable(res->num_supplies, res->supplies);
+ }
+ 
+ static int qcom_pcie_config_sid_1_9_0(struct qcom_pcie *pcie)

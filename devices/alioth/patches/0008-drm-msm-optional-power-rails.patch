@@ -1,0 +1,40 @@
+Subject: [PATCH] drm/msm: Treat legacy GPU supply handles as optional
+
+SM8250 uses GMU CX and GX power domains rather than separate vdd and
+vddcx consumers on the GPU node. Do not request dummy regulators. Keep
+real errors such as deferred probe distinct from an absent supply.
+
+diff --git a/drivers/gpu/drm/msm/msm_gpu.c b/drivers/gpu/drm/msm/msm_gpu.c
+index 0c2c356..fc7c9a5 100644
+--- a/drivers/gpu/drm/msm/msm_gpu.c
++++ b/drivers/gpu/drm/msm/msm_gpu.c
+@@ -955,16 +955,22 @@ int msm_gpu_init(struct drm_device *drm, struct platform_device *pdev,
+ 	if (IS_ERR(gpu->ebi1_clk))
+ 		gpu->ebi1_clk = NULL;
+ 
+-	/* Acquire regulators: */
+-	gpu->gpu_reg = devm_regulator_get(&pdev->dev, "vdd");
+-	DBG("gpu_reg: %p", gpu->gpu_reg);
+-	if (IS_ERR(gpu->gpu_reg))
++	/* GMU-managed GPUs need not expose separate legacy GPU rails. */
++	gpu->gpu_reg = devm_regulator_get_optional(&pdev->dev, "vdd");
++	if (IS_ERR(gpu->gpu_reg)) {
++		ret = PTR_ERR(gpu->gpu_reg);
+ 		gpu->gpu_reg = NULL;
++		if (ret != -ENODEV)
++			goto fail;
++	}
+ 
+-	gpu->gpu_cx = devm_regulator_get(&pdev->dev, "vddcx");
+-	DBG("gpu_cx: %p", gpu->gpu_cx);
+-	if (IS_ERR(gpu->gpu_cx))
++	gpu->gpu_cx = devm_regulator_get_optional(&pdev->dev, "vddcx");
++	if (IS_ERR(gpu->gpu_cx)) {
++		ret = PTR_ERR(gpu->gpu_cx);
+ 		gpu->gpu_cx = NULL;
++		if (ret != -ENODEV)
++			goto fail;
++	}
+ 
+ 	platform_set_drvdata(pdev, &gpu->adreno_smmu);
+ 
