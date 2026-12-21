@@ -339,13 +339,19 @@ With the original configuration, iwd 3.12 logged `Cannot assign requested addres
 - **Direct SSH** — The laptop later authenticated directly to the handset's public IPv6 address on TCP 22233 using ML-DSA-44 + Ed25519. The NAS updated the wildcard AAAA record using the shared /64 prefix and the handset's interface identifier. The handset also accepted USB SSH from the NAS on 22233. These port and firewall settings apply to this deployment.
 - **Repository access** — The configured Arch Linux ARM mirror served the full `aarch64/core/core.db` request after reconnect. HTTPS to the separate `archlinuxarm.org` website timed out on both the phone and the NAS.
 
-### Wi-Fi download baseline
+### Wi-Fi receive steering
+
+The operator found CPUs 4–6 the most efficient placement in follow-up testing. The [production helper](../tools/alioth-wlan-rx) uses these cores for dedicated data IRQs and RPS (`0x70`). The measurements below predate WLAN RPS support on the installed kernel.
+
+With DMA-FQ held constant, splitting the IRQs across CPUs 4–6 raised ten-stream LAN receive throughput from 291.0 to 394.4 Mbit/s and send throughput from 281.2 to 543.4 Mbit/s. CPU0 softirq time during receive fell from 99.5% to 6.1%. CPU5 still spent 98.3% in softirq processing.
+
+#### Wi-Fi download baseline
 
 The operator reported 4.07 MB/s on the K40 and 34.88 MB/s on the NAS with ten concurrent downloads from the same Tsinghua mirror node. On `7.3.8-alioth-production`, Wi-Fi negotiated 1200.9 Mbit/s with power saving off. Wi-Fi interrupts landed on CPU0, which spent 100% of its time in softirq processing while the other cores were nearly idle. Pinning the downloader to a performance core yielded 38.72 Mbit/s with CPU0 still saturated.
 
-On 2026-12-13 each handset retest used ten parallel HTTPS requests bound to `wlan0` for consecutive 8 MiB ranges starting at byte zero of `mirrors.tuna.tsinghua.edu.cn/archlinux/iso/latest/archlinux-x86_64.iso` at `101.6.15.130`. All returned HTTP 206 with the requested byte count. Rates use 80 MiB divided by wall time including connection setup. The interface stayed at 5200 MHz and reported 1200.9 Mbit/s RX after each run. It exposed only `tx-0`, so these runs isolate IRQ placement. RPS remains untested.
+On 2026-12-13 each handset retest used ten parallel HTTPS requests bound to `wlan0` for consecutive 8 MiB ranges starting at byte zero of `mirrors.tuna.tsinghua.edu.cn/archlinux/iso/latest/archlinux-x86_64.iso` at `101.6.15.130`. All returned HTTP 206 with the requested byte count. Rates use 80 MiB divided by wall time including connection setup. The interface stayed at 5200 MHz and reported 1200.9 Mbit/s RX after each run. It exposed only `tx-0`, so these runs isolate IRQ placement.
 
-| Run order | IRQ placement | MB/s | CPU0 / CPU4 / CPU5 softirq (%) | RX drops |
+| Run order | IRQ placement | MiB/s | CPU0 / CPU4 / CPU5 softirq (%) | RX drops |
 | --- | --- | ---: | ---: | ---: |
 | 1 | Default | 3.94 | 95.3 / 0 / 0 | 0 |
 | 2 | Round-robin over active vectors | 4.03 | 0.3 / 95.7 / 0 | 0 |
@@ -357,11 +363,11 @@ On 2026-12-13 each handset retest used ten parallel HTTPS requests bound to `wla
 
 Skipping unused MSI vector 17 placed both group 0 (vector 14, IRQ 199) and group 7 (vector 21, IRQ 206) on CPU4. Preserving the gap moved vector 21 to CPU5 and vector 22 to CPU6. In run 7 the respective IRQ counts on CPUs 4, 5 and 6 rose by 2512, 900 and 153. CPU5 remained heavily loaded. RX errors stayed flat. All ten requested and effective IRQ affinities returned to `0-7`. [Receive steering](../server-hardware.md#receive-steering)
 
-### Wi-Fi DMA batching
+#### Wi-Fi DMA batching
 
 On 2026-12-13–14, the installed `7.3.8-alioth-production` kernel exposed no WLAN RPS controls. The QCA6390 negotiated PCIe 5 GT/s ×1, with ath11k `crypto_mode=0` and `frame_mode=1`. IOMMU group 6 contained only the root port (`0000:00:00.0`, `17cb:010b`) and WLAN endpoint (`0000:01:00.0`, `17cb:1101`). On the same boot, switching that group from `DMA` to `DMA-FQ` allowed comparison with the [same download workload](#wi-fi-download-baseline). The last two runs doubled each of the ten ranges to 16 MiB. All requests returned the expected byte counts and HTTP 206.
 
-| Payload | Group mode | Data IRQs | MB/s | CPU0 / CPU4 / CPU5 softirq (%) | RX drops |
+| Payload | Group mode | Data IRQs | MiB/s | CPU0 / CPU4 / CPU5 softirq (%) | RX drops |
 | --- | --- | --- | ---: | ---: | ---: |
 | 80 MiB | DMA | Default | 3.95 | 94.4 / 0 / 0 | 0 |
 | 80 MiB | DMA | Split | 4.78 | 0.7 / 41.1 / 88.1 | 1 |
@@ -374,7 +380,7 @@ On 2026-12-13–14, the installed `7.3.8-alioth-production` kernel exposed no WL
 
 The first run ended at an RX link rate of 960.7 Mbit/s and the others at 1200.9 Mbit/s. All used 5200 MHz with power saving off. RX errors did not increase. The kernel log already contained one transmit queue flush failure before testing. No further matching errors or SMMU faults appeared during the comparison. The [helper](../tools/alioth-wlan-rx) ran with batching already active in the 160 MiB split run. All ten IRQs returned to their initial requested and effective masks of `0-7` after the comparison.
 
-### Wi-Fi LAN throughput
+#### Wi-Fi LAN throughput
 
 On 2026-12-14, the NAS used gigabit full-duplex Ethernet (MTU 1480) and the K40 used `wlan0` (MTU 1500) on the same IPv4 subnet. The operator reported a distance of 10 cm from the router. The handset retained DMA-FQ with no RPS controls. Each endpoint ran Python TCP sockets with 256 KiB buffers in userspace, one thread per stream and no file I/O. Each sender ran for eight seconds. Throughput uses verified payload bytes and handset wall time including the final drain and byte-count exchange. Each case ran once.
 
