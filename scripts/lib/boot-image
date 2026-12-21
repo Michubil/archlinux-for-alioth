@@ -43,11 +43,7 @@ assemble_boot_image() {
     install_profile "$root" "$tools"
     install_wlan_firmware "$firmware"
 
-    (
-        cd "$kbuild" || exit
-        run "$release_dir/linux/usr/gen_initramfs.sh" -o "$stage/initramfs.cpio" \
-            -d '@0' -u squash -g squash "$root" "$project/initramfs/devices.list"
-    )
+    generate_initramfs "$output" "$stage/initramfs.cpio" "$root"
     gzip -n -9 "$stage/initramfs.cpio"
     install -m0644 "$dtb" "$stage/$device.dtb"
     pack_kernel_payload "$image" "$stage/$device.dtb" "$stage/Image.gz-dtb"

@@ -5,7 +5,6 @@ source requests instead of treating a dummy regulator as a source.
 Keep the connector and legacy supply lookups for source-capable ports.
 
 diff --git a/drivers/usb/typec/tcpm/qcom/qcom_pmic_typec_port.c b/drivers/usb/typec/tcpm/qcom/qcom_pmic_typec_port.c
-index d352343..bf6fd88 100644
 --- a/drivers/usb/typec/tcpm/qcom/qcom_pmic_typec_port.c
 +++ b/drivers/usb/typec/tcpm/qcom/qcom_pmic_typec_port.c
 @@ -10,6 +10,7 @@
@@ -34,8 +33,8 @@ index d352343..bf6fd88 100644
 +	struct fwnode_handle *connector __free(fwnode_handle) = NULL;
  	int i, ret, irq;
  
- 	pmic_typec_port = devm_kzalloc(dev, sizeof(*pmic_typec_port), GFP_KERNEL);
-@@ -730,13 +734,17 @@ int qcom_pmic_typec_port_probe(struct platform_device *pdev,
+ 	pmic_typec_port = devm_kzalloc_obj(dev, *pmic_typec_port);
+@@ -729,13 +733,17 @@ int qcom_pmic_typec_port_probe(struct platform_device *pdev,
  	if (!connector)
  		return -EINVAL;
  

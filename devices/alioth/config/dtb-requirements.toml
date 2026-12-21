@@ -61,6 +61,9 @@ status = "okay"
 vdda-phy-supply = { target = "/soc@0/rsc@18200000/regulators-0/ldo5" }
 vdda-pll-supply = { target = "/soc@0/rsc@18200000/regulators-0/ldo9" }
 
+["/soc@0/pcie@1c00000/pcie@0"]
+phys = { target = "/soc@0/phy@1c06000" }
+
 ["/soc@0/pcie@1c00000/pcie@0/wifi@0"]
 vddpcie0p9-supply = { target = "/qca6390-pmu/regulators/ldo8" }
 vddpcie1p8-supply = { target = "/qca6390-pmu/regulators/ldo9" }

@@ -37,7 +37,7 @@ check_boot_builtins() {
         production) required=("${BOOT_PRODUCTION_BUILTINS[@]}") ;;
         *) die "Unknown kernel profile: $profile" ;;
     esac
-    for symbol in ARM64 ARM64_4K_PAGES CPU_LITTLE_ENDIAN BLK_DEV_INITRD RD_GZIP \
+    for symbol in ARM64 ARM64_4K_PAGES BLK_DEV_INITRD RD_GZIP \
         DEVTMPFS PROC_FS SYSFS TMPFS UNIX98_PTYS INET \
         USB_GADGET USB_CONFIGFS USB_CONFIGFS_NCM CONFIGFS_FS FW_LOADER \
         "${BOOT_REQUIRED_BUILTINS[@]}" "${required[@]}"; do
@@ -47,6 +47,16 @@ check_boot_builtins() {
         die "$profile requires native AArch64 userspace. Disable CONFIG_COMPAT and CONFIG_ANDROID_BINDER_IPC"
     fi
 }
+
+# The upstream generator looks up scripts/gen_init_cpio relative to Kbuild.
+generate_initramfs() (
+    local profile_dir=$1 archive=$2
+    shift 2
+    cd "$profile_dir/kbuild" || exit
+    run "$profile_dir/../linux/scripts/gen_initramfs.sh" -o "$archive" \
+        -d '@0' -u squash -g squash "$@" "$project/initramfs/devices.list"
+    [[ -s $archive ]] || die "Empty initramfs: $archive"
+)
 
 pack_kernel_payload() {
     local image=$1 dtb=$2 payload=$3
@@ -79,7 +89,8 @@ kernel_inputs_state() (
     printf 'device=%s\0profile=%s\0tag=%s\0commit=%s\0' "$device" "$profile" "$KERNEL_TAG" "$commit" || exit
     kernel_file_state "$project/scripts/build-kernel" "$project/scripts/prepare-dtschema" \
         "$project/scripts/check-kernel-dtb" "$project/scripts/wrap-arm64-image" \
-        "$project/scripts/lib/kernel-build-state" "$device_dir/device.conf" "$device_dir/boot.conf" \
+        "$project/scripts/lib/kernel-build-state" "$project/initramfs/devices.list" \
+        "$device_dir/device.conf" "$device_dir/boot.conf" \
         "$device_dir/$KERNEL_DTB_REQUIREMENTS" "${fragments[@]}" \
         "$device_dir"/patches/*.patch "$device_dir/dts/${dts_name%.dtb}.dts"
 )
@@ -89,10 +100,10 @@ kernel_build_state() (
     local file
     local -a files=(kbuild/arch/arm64/boot/Image "kbuild/arch/arm64/boot/dts/$KERNEL_DTB"
         kbuild/vmlinux kbuild/System.map kbuild/.config kbuild/include/config/kernel.release
-        kbuild/usr/gen_init_cpio ../linux/usr/gen_initramfs.sh build.log)
+        kbuild/scripts/gen_init_cpio ../linux/scripts/gen_initramfs.sh build.log)
 
     for file in "${files[@]}"; do
-        [[ -f $file && -s $file && ! -L $file ]] || exit 1
+        [[ -f $file && -s $file && ! -L $file ]] || die "Missing or invalid kernel artifact: $file"
     done
     [[ -d modules && ! -L modules ]] || exit 1
 

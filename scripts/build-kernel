@@ -151,6 +151,8 @@ build() {
         --require-schema "${KERNEL_DTB_REQUIRED_SCHEMAS[@]}"
     mv -T -- "$state_stage/processed-schema.json" "$output/processed-schema.json"
     run "${kbuild_make[@]}" Image modules
+    # Exercise the boot packer's Kbuild tools without firmware or userspace.
+    generate_initramfs "$output" "$state_stage/devices.cpio"
     pack_kernel_payload "$kbuild/arch/arm64/boot/Image" "$dtb" "$state_stage/Image.gz-dtb"
     kernel_release=$(< "$kbuild/include/config/kernel.release")
     module_stage=$(mktemp -d "$output/.modules.XXXXXX")

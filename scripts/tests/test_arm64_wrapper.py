@@ -8,8 +8,12 @@ wrap = runpy.run_path(str(Path(__file__).resolve().parents[1] / "wrap-arm64-imag
 
 class Arm64WrapperTest(unittest.TestCase):
     @staticmethod
-    def image(size: int = 0x1200000, text: int = 0, pe: int = 0) -> bytes:
-        return struct.pack("<8xQQQ24x4sI", text, size, 10, b"ARM\x64", pe) + b"Linux"
+    def image(size: int = 0x1200000, text: int = 0, pe: int = 0, flags: int = 10) -> bytes:
+        return struct.pack("<8xQQQ24x4sI", text, size, flags, b"ARM\x64", pe) + b"Linux"
+
+    def test_reject_big_endian_image(self) -> None:
+        with self.assertRaisesRegex(ValueError, "little-endian"):
+            wrap(self.image(flags=11), 0x80000, 0x1f80000)
 
     def test_legacy_entry(self) -> None:
         image = self.image()

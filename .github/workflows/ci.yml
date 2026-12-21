@@ -43,7 +43,7 @@ jobs:
           kernel=true
           if [[ $GITHUB_EVENT_NAME != workflow_dispatch && -n $BASE_SHA ]] &&
             git -c safe.directory="$PWD" diff --quiet "$BASE_SHA" HEAD -- \
-              config/kernel ':(glob)devices/alioth/config/*.config' \
+              config/kernel initramfs/devices.list ':(glob)devices/alioth/config/*.config' \
               devices/alioth/config/dtb-requirements.toml devices/alioth/dts devices/alioth/patches \
               devices/alioth/device.conf devices/alioth/boot.conf scripts/build-kernel scripts/prepare-dtschema \
               scripts/check-kernel-dtb scripts/wrap-arm64-image scripts/lib/kernel-build-state .github/workflows/ci.yml; then
