@@ -42,8 +42,13 @@ reg = [0, 0x86e00000, 0, 0x00500000]
 ["/reserved-memory/memory@8bb00000"]
 reg = [0, 0x8bb00000, 0, 0x02500000]
 
-# FastRPC assigns the entire heap to the ADSP when the channel probes.
+# ADSP FastRPC assigns the entire heap at probe and uses 32-bit DMA.
+["/soc@0/remoteproc@17300000/glink-edge/fastrpc"]
+memory-region = { target = "/reserved-memory/adsp-rpc-remote-heap" }
+
 ["/reserved-memory/adsp-rpc-remote-heap"]
+compatible = "shared-dma-pool"
+alloc-ranges = [0, 0x80000000, 0, 0x80000000]
 no-map = []
 size = [0, 0x00800000]
 

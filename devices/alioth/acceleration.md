@@ -27,4 +27,6 @@ The [Linux 7.3.8 runs](research/target-unit.md#p1-workloads-on-linux-738) verifi
 
 Linux 7.4 uses upstream MSM interrupt handling, power rails and fence waits. The [earlier GPU query failure](research/target-unit.md#production-interface-checks) came from outdated SQE firmware. After confirming the firmware revision, repeat render, idle, wake and process exit cycles. Record any GMU timeouts or blocked exits separately from Venus drain errors.
 
+Linux 7.4 still attaches the ADSP heap before setting the 32-bit DMA mask in `fastrpc_rpmsg_probe()`. This can trigger a DMA range warning at probe. The [DTB checks](config/dtb-requirements.toml) verify the ADSP reference and constrain the heap to the 2–4 GiB window. Check the actual end address against `0xffffffff` and query both DSPs separately. [Earlier allocation and probe results](research/target-unit.md#production-interface-checks)
+
 [Outstanding workload checks](research/target-unit.md#remaining-follow-ups) · [P1 acceptance](../../docs/testing.md#functional-hardware)
