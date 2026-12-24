@@ -53,7 +53,7 @@ The local `sources/reference/firmware/stock/` directory holds `boot.img`, `vendo
 | Consumer | Reference and selection |
 | --- | --- |
 | QCA6390 | `NON-HLOS.bin` supplies `amss20.bin`, `m3.bin` and the country BDFs. MiCode selects `bd_k11a.elf`, `bd_k11agl.elf` or `bd_k11ain.elf` by SKU. The inspected upstream API 2 file has generic IDs 255 and 4 and two named Xiaomi Pad 5 Pro variants. |
-| Adreno | The manifest selects linux-firmware SQE 0x112 and GMU. The stock SQE is 0x093 and fails the Linux 7.3.8 minimum of 0x095. The stock GMU matches upstream byte for byte. The 13,964-byte stock ZAP ELF differs from the upstream SM8250 ZAP and is the file selected by the board manifest. |
+| Adreno | The manifest selects linux-firmware SQE 0x112 and GMU. The stock SQE is 0x093 and falls below the 0x095 minimum in both Linux 7.3.8 and 7.4. The stock GMU matches upstream byte for byte. The 13,964-byte stock ZAP ELF differs from the upstream SM8250 ZAP and is the file selected by the board manifest. |
 | Venus | Stock `venus.mdt` and segments report `VIDEO.VPU.1.0-00099-PROD-1`. The inspected upstream `vpu20_p4.mbn` reports `VIDEO.VPU.1.0-00119-PROD-2`. Venus uses the board's firmware-name selection with PAS ID 9. |
 | ADSP/CDSP/SLPI | Stock `NON-HLOS.bin` supplies MDT and split images for PAS IDs 1, 18 and 12. Stock versions are `ADSP.HT.5.3-00589-SM8250-1`, `CDSP.HT.2.3-00584-SM8250-1.418756.2.440287.1` and `SLPI.HY.3.0-00253-SM8250AZL-1`. The project stages ADSP and CDSP. |
 

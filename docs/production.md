@@ -27,7 +27,7 @@ For an existing rootfs, install the [helper](../devices/alioth/tools/alioth-rtc)
 
 ## Artifacts
 
-Build both images from the same `production` kernel build. If you rebuild the kernel between packaging steps, regenerate both images to keep the kernel and modules in sync.
+For a new installation, build both images from the same `production` kernel build. If you rebuild the kernel between packaging steps, regenerate both images to keep the kernel and modules in sync. For an installed Btrfs root, follow [boot slot updates](#boot-slot-updates).
 
 Treat the root image as sensitive because it can contain a Wi-Fi PSK. Keep it at mode `0600`. See [artifact paths](../README.md#构建生产镜像) and [stale builds](kernel-build.md#build-artifacts).
 
@@ -90,6 +90,10 @@ For the initial B-slot deployment, expect `_b` and a plan for `boot_b` or an alr
 Expect `successful=1`, `retry=7` and `unbootable=0` on the active slot with matching backup attributes.
 
 ## Boot slot updates
+
+For an authorized kernel upgrade on an existing Btrfs installation, leave `userdata` in place. Use `boot-image/boot.img` and the complete `modules/lib/modules/<kernelrelease>/` tree from the same `out/alioth/<tag>/production/` build. Read the release from `kbuild/include/config/kernel.release`. For tag `v7.4` it is `7.4.0-alioth-production`.
+
+Install that directory under `/usr/lib/modules/` on the existing root before activating the new slot. Include the dependency indices and retain the previous release for rollback. After boot, check that `uname -r` matches the staged directory and verify [GPU, VPU and DSP](testing.md#functional-hardware) separately. USB and Wi-Fi use built-in drivers, so working SSH alone cannot confirm module compatibility.
 
 Use the [boot writer](../devices/alioth/tools/alioth-write-boot) only for an authorized update to the inactive slot. If `androidboot.slot_suffix` is missing from `/proc/cmdline`, check the packaged command line for [a conflicting `root=` argument](../devices/alioth/research/target-unit.md#slot-confirmation) before retrying.
 

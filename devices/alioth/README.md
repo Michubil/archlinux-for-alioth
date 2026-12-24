@@ -2,6 +2,17 @@
 
 Both profiles build the [Alioth DTS](dts/sm8250-xiaomi-alioth.dts) and [board patches](patches/) against the [pinned Linux Stable release](device.conf). The [DTB requirements](config/dtb-requirements.toml) apply to both compiled device trees.
 
+## Local kernel patches
+
+The [Linux 7.4 review](research/sources.md#linux-74-on-alioth) covers both profiles. Keep local changes for missing board support or a failure demonstrated on Alioth. Recheck these gaps when changing the kernel pin.
+
+| Patch | Board requirement |
+| --- | --- |
+| [0001](patches/0001-arm64-dts-qcom-register-xiaomi-alioth.patch) | Register the Alioth compatible and DTB target. |
+| [0002](patches/0002-power-supply-add-pm8150b-telemetry.patch) | Read PM8150B SMB5 charger and Gen4 fuel gauge data without changing firmware charge settings. |
+| [0007](patches/0007-rtc-pm8xxx-keep-alioth-epoch-in-memory.patch) | Apply a [volatile UTC offset](../../docs/production.md#offline-clock-recovery) while preserving the shared PM8150 counter. |
+| [0011](patches/0011-power-supply-pm8150b-battery-monitoring.patch) | Extend 0002 with [battery monitoring](server-hardware.md#power-supply-interfaces) and read-only firmware history. Handset verification is pending. |
+
 ## Board integration
 
 | Area | Board configuration and observations |

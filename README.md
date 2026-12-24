@@ -6,9 +6,9 @@
 
 ## 当前进度
 
-两个配置的构建基线为 [Linux 7.4.0](devices/alioth/device.conf)（官方标签 `v7.4`），尚未在目标机验证。[升级流程](docs/kernel-build.md#upgrading-linux-stable) · [上游改动](devices/alioth/research/sources.md#linux-74-on-alioth)
+**构建机**　[Linux 7.4.0](devices/alioth/device.conf)（官方标签 `v7.4`）的 bring-up 和 production 均已通过内核编译、设备树校验和启动镜像打包，尚未上机。[本次升级与补丁取舍](devices/alioth/research/sources.md#linux-74-on-alioth) · [升级流程](docs/kernel-build.md#upgrading-linux-stable)
 
-目标机已从 B 槽启动 `7.3.8-alioth-production`，共享分区 `userdata` 已迁移到 Btrfs。正常重启后，主备 GPT 均显示 B 槽已确认，根文件系统写入持久化和 USB SSH 登录通过。[首次生产启动](devices/alioth/research/target-unit.md#first-production-boot-on-linux-738) · [重启记录](devices/alioth/research/target-unit.md#normal-restart-after-confirmation)
+**真机记录**　以下结果来自 B 槽的 `7.3.8-alioth-production`，共享分区 `userdata` 已迁移到 Btrfs。正常重启后，主备 GPT 均显示 B 槽已确认，根文件系统写入持久化和 USB SSH 登录通过。[首次生产启动](devices/alioth/research/target-unit.md#first-production-boot-on-linux-738) · [重启记录](devices/alioth/research/target-unit.md#normal-restart-after-confirmation)
 
 - **网络**　5 GHz Wi-Fi 已验证自动联网和重连。USB NCM 全双工合计 346.54 Mbit/s，CPU0 占用降至 1.68%，NAS 端发送丢包计数仍有增加。[无线记录](devices/alioth/research/target-unit.md#wi-fi-station-discovery) · [USB 复测](devices/alioth/research/target-unit.md#ncm-interrupt-processing)
 - **存储与供电**　UFS 4 GiB 顺序直读达到 163.21 MiB/s，空闲时可进入 Hibern8。NAS USB 供电下全核负载仍消耗电池电量。[存储复测](devices/alioth/research/target-unit.md#ufs-active-frequency) · [温度与电流](devices/alioth/research/target-unit.md#cpu-and-thermal-measurements)
@@ -53,7 +53,7 @@ sudo pacman -S --needed android-tools cpio curl dtc gzip libarchive openssh util
 ./scripts/build-boot-image alioth /path/to/id_ed25519.pub
 ```
 
-产物为 `out/alioth/<tag>/bringup/boot-image/boot.img`。真机操作需要明确授权。写入前在设备上确认槽位 B 非活动、槽位 A 可启动且已标记成功。首次部署和后续更新的步骤见[上机与恢复指南](docs/bringup.md)。
+产物为 `out/alioth/<tag>/bringup/boot-image/boot.img`。真机操作需要明确授权。[首次上机与恢复指南](docs/bringup.md)中的 B 槽步骤适用于迁移前仍保留 Android 的设备。已迁移的生产系统请参阅[启动槽更新](docs/production.md#boot-slot-updates)。
 
 ## 构建生产镜像
 
@@ -69,6 +69,8 @@ sudo ./scripts/build-rootfs alioth \
 ```
 
 `out/alioth/<tag>/production/` 下生成 `boot-image/boot.img` 和 `rootfs/archlinux-alioth-btrfs.img`。
+
+已有 Btrfs 生产系统只升级内核时，先安装同次构建的[生产模块](docs/production.md#boot-slot-updates)，保留旧版本以便回退，无需重写 `userdata`。
 
 Btrfs 根镜像用于两个槽位共用的 GPT 分区 `userdata`。**写入镜像会覆盖 Android 的 F2FS 文件系统及用户数据。** 切换回槽位 A 无法恢复这些数据。完成迁移前检查后仍须单独授权[存储迁移](docs/production.md#storage-migration-and-recovery)。
 

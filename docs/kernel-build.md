@@ -11,7 +11,7 @@ Set `JOBS` to limit parallelism or `CCACHE=1` to reuse compiler outputs.
 Use the official tag spelling. The first 7.4 release uses `v7.4` for Git and output directories, and `7.4.0` for the kernel release and module directory prefix. A maintenance release uses a tag such as `v7.4.1`.
 
 1. Confirm the Linux Stable remote with `git -C sources/linux remote get-url origin`. Fetch the candidate with `git -C sources/linux fetch origin tag v7.4`. Compare `git -C sources/linux rev-parse 'v7.4^{commit}'` with the peeled entry from `git -C sources/linux ls-remote origin 'refs/tags/v7.4^{}'`. Update the series, tag and commit together in [device.conf](../devices/alioth/device.conf).
-2. Compare the old and new trees for each [board patch](../devices/alioth/patches/) and DTS override. Check equivalent behavior even when a patch still applies. For example, 7.4 supplies the KMS helper through a different Kconfig selection. Keep the [compiled DTB checks](../devices/alioth/config/dtb-requirements.toml) when retiring backports.
+2. Compare the old and new trees for each [board patch](../devices/alioth/README.md#local-kernel-patches) and DTS override. Check equivalent behavior even when a patch still applies. For example, 7.4 supplies the KMS helper through a different Kconfig selection. Check the [target records](../devices/alioth/research/target-unit.md) before carrying a workaround from another device. Keep the [compiled DTB checks](../devices/alioth/config/dtb-requirements.toml) when retiring backports.
 3. Run [host checks](testing.md#local-host-checks) and build both profiles with CI warnings enabled. Compare the effective configurations with the kernel's `scripts/diffconfig` when a previous build is available.
 
 ```bash
@@ -25,7 +25,7 @@ done
 
 Both builds generate a small archive from [devices.list](../initramfs/devices.list) using the same Kbuild tools as the boot packers. Linux 7.4 moved both tools to `scripts/`. Rebuild the [boot images](../README.md#镜像共用依赖) with local firmware and use matching production modules before [device acceptance](testing.md#device-acceptance).
 
-For an existing production root, stage the complete `production/modules/lib/modules/<kernelrelease>/` directory under `/usr/lib/modules/` alongside the previous release before switching the boot image. Keep the old modules for rollback. A kernel upgrade alone requires no replacement of `userdata`.
+For a kernel-only update, follow the [production module and slot procedure](production.md#boot-slot-updates).
 
 ## Kernel profiles
 

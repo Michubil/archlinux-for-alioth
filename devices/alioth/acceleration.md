@@ -23,6 +23,8 @@ The candidate pipeline is HEVC Main 10 → Venus P010 → Adreno HDR-to-SDR → 
 
 ## First hardware checks
 
-The [installed-system runs](research/target-unit.md#p1-workloads-on-linux-738) verified OpenGL ES render readback, short 4K Main 10 decode and NV12 encode runs, grayscale DMA-BUF exchange and separate FastRPC capability queries.
+The [Linux 7.3.8 runs](research/target-unit.md#p1-workloads-on-linux-738) verified OpenGL ES render readback, short 4K Main 10 decode and NV12 encode runs, grayscale DMA-BUF exchange and separate FastRPC capability queries.
+
+Linux 7.4 uses upstream MSM interrupt handling, power rails and fence waits. The [earlier GPU query failure](research/target-unit.md#production-interface-checks) came from outdated SQE firmware. After confirming the firmware revision, repeat render, idle, wake and process exit cycles. Record any GMU timeouts or blocked exits separately from Venus drain errors.
 
 [Outstanding workload checks](research/target-unit.md#remaining-follow-ups) · [P1 acceptance](../../docs/testing.md#functional-hardware)
