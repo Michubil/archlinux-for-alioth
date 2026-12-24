@@ -7,6 +7,6 @@
 
 ## Handset
 
-Obtain explicit user authorization for each phase, including direct and NAS-mediated reads. During [bring-up](docs/bringup.md), preserve A. Before flashing B, verify B is inactive and A is bootable and marked successful. Overwriting `userdata` requires [migration checks](docs/testing.md#before-storage-migration) and separate approval. [Manual slot confirmation](docs/production.md#manual-slot-confirmation) requires GPT write approval.
+Obtain explicit user authorization for each phase, including direct and NAS-mediated reads. Overwriting `userdata` requires [migration checks](docs/testing.md#before-storage-migration) and separate approval. [Manual slot confirmation](docs/production.md#manual-slot-confirmation) requires GPT write approval.
 
 Separate build results from [device observations](devices/alioth/research/target-unit.md). Verify GPU, VPU and DSP independently.
