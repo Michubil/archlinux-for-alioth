@@ -6,6 +6,8 @@
 
 ## 当前进度
 
+两个配置的构建基线为 [Linux 7.4.0](devices/alioth/device.conf)（官方标签 `v7.4`），尚未在目标机验证。[升级流程](docs/kernel-build.md#upgrading-linux-stable) · [上游改动](devices/alioth/research/sources.md#linux-74-on-alioth)
+
 目标机已从 B 槽启动 `7.3.8-alioth-production`，共享分区 `userdata` 已迁移到 Btrfs。正常重启后，主备 GPT 均显示 B 槽已确认，根文件系统写入持久化和 USB SSH 登录通过。[首次生产启动](devices/alioth/research/target-unit.md#first-production-boot-on-linux-738) · [重启记录](devices/alioth/research/target-unit.md#normal-restart-after-confirmation)
 
 - **网络**　5 GHz Wi-Fi 已验证自动联网和重连。USB NCM 全双工合计 346.54 Mbit/s，CPU0 占用降至 1.68%，NAS 端发送丢包计数仍有增加。[无线记录](devices/alioth/research/target-unit.md#wi-fi-station-discovery) · [USB 复测](devices/alioth/research/target-unit.md#ncm-interrupt-processing)
@@ -24,7 +26,7 @@ git clone https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git sourc
 ./scripts/prepare-dtschema
 ```
 
-构建脚本自动加载 DT schema 环境。按需选择构建配置。
+已有仓库升级后，先执行 `source devices/alioth/device.conf` 和 `git -C sources/linux fetch origin tag "$KERNEL_TAG"` 获取固定标签。构建脚本自动加载 DT schema 环境。按需选择构建配置。
 
 ```bash
 ./scripts/build-kernel alioth bringup
