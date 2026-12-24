@@ -93,6 +93,8 @@ Expect `successful=1`, `retry=7` and `unbootable=0` on the active slot with matc
 
 ## Boot slot updates
 
+For paired kernel and root updates, use the [A/B trial procedure](slot-updates.md). It keeps the existing B root at `@` through the first A trial. The commands below describe the legacy shared-root layout. Never install a different build over the running kernel's module directory when the release strings match.
+
 For an authorized kernel upgrade on an existing Btrfs installation, leave `userdata` in place. Use `boot-image/boot.img` and the complete `modules/lib/modules/<kernelrelease>/` tree from the same `out/alioth/<tag>/production/` build. Read the release from `kbuild/include/config/kernel.release`. For tag `v7.4` it is `7.4.0-alioth-production`.
 
 Install that directory under `/usr/lib/modules/` on the existing root before activating the new slot. Include the dependency indices and retain the previous release for rollback. After boot, check that `uname -r` matches the staged directory and verify [GPU, VPU and DSP](testing.md#functional-hardware) separately. USB and Wi-Fi use built-in drivers, so working SSH alone cannot confirm module compatibility.

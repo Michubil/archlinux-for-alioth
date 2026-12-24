@@ -74,6 +74,8 @@ sudo ./scripts/build-rootfs alioth \
 
 已有 Btrfs 生产系统只升级内核时，先安装同次构建的[生产模块](docs/production.md#boot-slot-updates)，保留旧版本以便回退，无需重写 `userdata`。
 
+**双槽试启动（待实机验证）**　当前 B 槽继续使用 `@`。运行 `./scripts/build-production-boot-image alioth --slot a` 可生成 `boot-image-a/update/`，供非活动 A 槽使用。候选根来自可写快照，内核模块、系统包和配置随根子卷切换。首次启用 A 槽还需处理原厂 DTBO，切槽需要 USB Fastboot。新系统每次试启动留出 10 分钟供远程登录并手动确认，超时重启后的实际回退取决于 ABL。[双槽升级与恢复](docs/slot-updates.md)
+
 Btrfs 根镜像用于两个槽位共用的 GPT 分区 `userdata`。**写入镜像会覆盖 Android 的 F2FS 文件系统及用户数据。** 切换回槽位 A 无法恢复这些数据。完成迁移前检查后仍须单独授权[存储迁移](docs/production.md#storage-migration-and-recovery)。
 
 首次生产启动后，先通过 USB SSH 登录，确认根文件系统可写、systemd 运行正常且实际槽位符合预期。取得 GPT 写入授权后，在下次重启前[手动确认槽位](docs/production.md#manual-slot-confirmation)。
