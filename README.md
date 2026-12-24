@@ -6,9 +6,11 @@
 
 ## 当前进度
 
-**构建机**　[Linux 7.4.0](devices/alioth/device.conf)（官方标签 `v7.4`）的 bring-up 和 production 均已通过内核编译、设备树校验和启动镜像打包，尚未上机。[本次升级与补丁取舍](devices/alioth/research/sources.md#linux-74-on-alioth) · [升级流程](docs/kernel-build.md#upgrading-linux-stable)
+**构建机**　[Linux 7.4.0](devices/alioth/device.conf)（官方标签 `v7.4`）的 bring-up 和 production 均已通过内核编译、设备树校验和启动镜像打包。[本次升级与补丁取舍](devices/alioth/research/sources.md#linux-74-on-alioth) · [升级流程](docs/kernel-build.md#upgrading-linux-stable)
 
-**真机记录**　以下结果来自 B 槽的 `7.3.8-alioth-production`，共享分区 `userdata` 已迁移到 Btrfs。正常重启后，主备 GPT 均显示 B 槽已确认，根文件系统写入持久化和 USB SSH 登录通过。[首次生产启动](devices/alioth/research/target-unit.md#first-production-boot-on-linux-738) · [重启记录](devices/alioth/research/target-unit.md#normal-restart-after-confirmation)
+**当前真机**　B 槽已启动 `7.4.0-alioth-production`，Btrfs 根分区读写挂载，Wi-Fi SSH 可用，systemd 无失败单元。电池学习容量和循环次数读取失败。USB 未接入主机，硬件加速仅核对了设备与驱动状态。[7.4 启动记录](devices/alioth/research/target-unit.md#linux-740-production-boot)
+
+**7.3.8 历史验证**　以下结果来自 B 槽的 `7.3.8-alioth-production`，共享分区 `userdata` 已迁移到 Btrfs。正常重启后，主备 GPT 均显示 B 槽已确认，根文件系统写入持久化和 USB SSH 登录通过。[首次生产启动](devices/alioth/research/target-unit.md#first-production-boot-on-linux-738) · [重启记录](devices/alioth/research/target-unit.md#normal-restart-after-confirmation)
 
 - **网络**　5 GHz Wi-Fi 已验证自动联网和重连。USB NCM 全双工合计 346.54 Mbit/s，CPU0 占用降至 1.68%，NAS 端发送丢包计数仍有增加。[无线记录](devices/alioth/research/target-unit.md#wi-fi-station-discovery) · [USB 复测](devices/alioth/research/target-unit.md#ncm-interrupt-processing)
 - **存储与供电**　UFS 4 GiB 顺序直读达到 163.21 MiB/s，空闲时可进入 Hibern8。NAS USB 供电下全核负载仍消耗电池电量。[存储复测](devices/alioth/research/target-unit.md#ufs-active-frequency) · [温度与电流](devices/alioth/research/target-unit.md#cpu-and-thermal-measurements)

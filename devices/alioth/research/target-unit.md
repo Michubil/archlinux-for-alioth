@@ -437,6 +437,16 @@ The slot B update from `7.3.8-alioth-production` #3 to #4 passed byte-for-byte r
 - **Time:** The restore service used the #3 sample and set UTC to `11:29:43` at 14.402 s. It finished at 15.405 s, before timesyncd started. First NTP sync completed at 25.875 s. At 19:34:36 local, `timedatectl` showed both UTC and RTC at `11:34:36`; `raw_seconds` was `9929495`, while `since_epoch` and `date +%s` both returned `1797766476`. This was a network-connected restart, not a sustained offline or battery-loss test.
 - **Services:** SSH and WLAN returned. At five minutes systemd reported no failed units, all five Docker containers were running, and the four local application endpoints returned HTTP 200. The unrelated `pkcs8_key_parser` module lookup failure remains in the boot journal.
 
+## Linux 7.4.0 production boot
+
+On 2026-12-24, the handset upgraded from `7.3.8-alioth-production` #6 to `7.4.0-alioth-production` #4. The separately authorized in-place update of active `boot_b` passed byte-for-byte readback (10,645,504 bytes). All 55 modules and their indices matched staging. The earlier module tree remains installed. B retained seven retries and its successful flag. The Btrfs root mounted read-write at `/dev/sda35[/@]`.
+
+- **Startup** — systemd reported `running`, zero failed units and no journal entries at error priority or higher during the first three minutes. The PKCS#8 parser loaded and `kernel.sysrq` was 16. Both networkd rules matched without interface-name warnings.
+- **Power and connectivity** — PCIe warned about missing `vdda` and `vddpe-3v3`. The controller bound, WLAN negotiated 5 GT/s and SSH returned over Wi-Fi with the existing MTU of 1480. PMIC Type-C reported a dummy `vdd-vbus` supply and bound in sink/device mode. USB NCM had its static address with no carrier. No host was attached.
+- **Battery** — PM8150B logged `fuel gauge history unavailable: -34`. Both `charge_full` and `cycle_count` returned no data. Design capacity, live voltage, temperature and state of charge remained readable. The previous boot had no history warning. Linux 7.4 checks the complete cell range against the NVMEM provider size. Check the SDAM address window for the 19-byte cell at offset `0x80`.
+- **Accelerators** — Adreno bound and exposed `renderD128` despite dummy `vdd` and `vddcx` supplies. Venus registered encoder and decoder nodes. ADSP and CDSP were running with FastRPC nodes. The ADSP DMA warning recurred with the same 8 MiB allocation ending at `0xffffffff`. Workloads and power transitions remain unverified on this release.
+- **Storage** — UFS skipped one clock scaling request while scaling was suspended. No I/O errors appeared during the observed boot.
+
 ## Remaining follow-ups
 
 1. Verify cold-start and delayed USB attachment, adapter removal and restoration, clean power-off and watchdog reset. Measure longer thermal and battery behavior on the intended production supply.

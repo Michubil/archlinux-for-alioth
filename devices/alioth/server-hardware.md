@@ -42,7 +42,7 @@ After reboot or reconnect, check the dedicated IRQs in `/proc/irq/<n>/effective_
 | `pm8150b-usb` | `present`, `online`, `status`, `input_current_limit`, `constant_charge_current` and `constant_charge_voltage` (live readings on target: `ONLINE=1`, `4400000` µV, `1500000` µA, `500000` µA ICL). |
 | `pm8150b-battery` | `present`, `status`, `capacity`, `voltage_now` and `current_now` (4520 mAh pack; live readings on target: `4416736` µV, `-1464` µA, `98`%). Charge current is positive. |
 
-The table records the [original driver](patches/0002-power-supply-add-pm8150b-telemetry.patch). The [monitoring extension](patches/0011-power-supply-pm8150b-battery-monitoring.patch) adds the following interfaces pending handset verification:
+The table records the [original driver](patches/0002-power-supply-add-pm8150b-telemetry.patch). The [monitoring extension](patches/0011-power-supply-pm8150b-battery-monitoring.patch) adds the following interfaces. The [7.4 boot](research/target-unit.md#linux-740-production-boot) exposed live telemetry but rejected the SDAM history read with `-ERANGE`.
 
 - `temp` uses the signed RRADC reading in whole degrees, reported in tenths of °C. Check it against an independent reference before using it for alerts. `health` reports SMB5 battery faults and thermal state, with additional cool/warm indications outside 15–48 °C. It does not measure capacity loss.
 - `power_now` uses a matching voltage/current pair and its shadow. Positive µW means net charging; negative means the pack supplies power even if USB is online. This is not USB input power. The kernel also exposes battery sensors through hwmon.
