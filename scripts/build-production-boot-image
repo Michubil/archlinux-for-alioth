@@ -8,7 +8,8 @@ source "$project/scripts/lib/image-inputs"
 # shellcheck source=scripts/lib/boot-image
 source "$project/scripts/lib/boot-image"
 
-[[ $# -eq 1 && $1 =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "Usage: ${0##*/} DEVICE"
+[[ ${1:-} =~ ^[a-z0-9][a-z0-9-]*$ && ( $# == 1 ||
+    ( $# == 3 && $2 == --slot && $3 =~ ^[ab]$ ) ) ]] || die "Usage: ${0##*/} DEVICE [--slot a|b]"
 
 install_profile() {
     local root=$1 name
@@ -20,5 +21,15 @@ install_profile() {
     done
 }
 
+stage_update() {
+    local bundle=$stage/update
+    install -d "$bundle/modules"
+    ln "$stage/boot.img" "$bundle/boot.img"
+    cp -a -- "$output/modules/lib/modules/$kernel_release" "$bundle/modules/"
+    install -m755 -t "$bundle" "$project/scripts/stage-alioth-slot" \
+        "$device_dir/tools/alioth-"{mark-slot-successful,write-boot}
+    install -m644 -t "$bundle" "$device_dir/overlay/etc/systemd/system/alioth-trial."{timer,service}
+}
+
 prepare_image_build "$1" production
-pack_boot_image
+pack_boot_image "${3:-}"

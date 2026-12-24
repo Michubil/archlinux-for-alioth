@@ -14,7 +14,11 @@ require_boot_args() {
 }
 
 boot_cmdline() {
-    local profile=$1 device=${device_dir##*/} cmdline
+    local profile=$1 device=${device_dir##*/} slot=${2:-} release=${3:-} cmdline
+    if [[ -n $slot ]]; then
+        [[ $profile == production && $slot =~ ^[ab]$ && $release =~ ^[a-zA-Z0-9._+-]+$ ]] ||
+            die "Invalid production slot or kernel release"
+    fi
     case "$profile" in
         bringup)
             cmdline=$BOOT_CMDLINE
@@ -42,6 +46,11 @@ boot_cmdline() {
         [[ $BOOT_ROOT_PARTLABEL =~ ^[[:alnum:]_.-]+$ ]] || die "$device_dir/boot.conf: invalid BOOT_ROOT_PARTLABEL"
         require_boot_args "$cmdline" "$device.rootdev=PARTLABEL=$BOOT_ROOT_PARTLABEL"
         require_boot_args "$cmdline" "$device.rootsubvol=@"
+        [[ $cmdline != *"$device.release="* ]] || die "The packer supplies $device.release"
+        if [[ -n $slot ]]; then
+            cmdline=${cmdline/"$device.rootsubvol=@"/"$device.rootsubvol=@slot_$slot"}
+            cmdline+=" $device.release=$release"
+        fi
     fi
     printf '%s\n' "$cmdline"
 }

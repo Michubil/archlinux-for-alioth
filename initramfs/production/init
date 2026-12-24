@@ -57,6 +57,8 @@ by_partlabel() {
 device=initramfs
 root_label=""
 rootsubvol=""
+slot=""
+release=""
 rescue=0
 
 read -r device < /etc/device && [ -n "$device" ] || fail 'missing device name'
@@ -67,12 +69,22 @@ for arg in $cmdline; do
     case "$arg" in
         "$device.rootdev=PARTLABEL="*) root_label=${arg#*PARTLABEL=} ;;
         "$device.rootsubvol="*) rootsubvol=${arg#*=} ;;
+        "$device.release="*) release=${arg#*=} ;;
+        androidboot.slot_suffix=*) slot=${arg#*=} ;;
         "$device.rescue=1") rescue=1 ;;
     esac
 done
 set +f
 [ -n "$root_label" ] || fail "missing $device.rootdev=PARTLABEL=..."
-[ -n "$rootsubvol" ] || fail "missing $device.rootsubvol"
+case "$rootsubvol" in
+    @) [ -z "$release" ] || fail 'slot image cannot use the legacy root' ;;
+    @slot_a|@slot_b)
+        [ "$rootsubvol" = "@slot$slot" ] || fail 'root does not match the running slot'
+        read -r kernel_release < /proc/sys/kernel/osrelease
+        [ "$release" = "$kernel_release" ] || fail 'unexpected kernel release'
+        ;;
+    *) fail "invalid $device.rootsubvol" ;;
+esac
 
 rootdev=""
 tries=0

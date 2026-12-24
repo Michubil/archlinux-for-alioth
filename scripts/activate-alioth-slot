@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Run on the USB host after the handset has published the inactive slot.
+set -euo pipefail
+export LC_ALL=C
+die() { printf '%s\n' "$*" >&2; exit 1; }
+[[ $# == 3 && -n $1 && $2 =~ ^[ab]$ && $3 == --activate ]] ||
+    die "Usage: ${0##*/} FASTBOOT_SERIAL TARGET_SLOT --activate"
+serial=$1
+target=$2
+case $target in
+    a) source_slot=b ;;
+    b) source_slot=a ;;
+esac
+
+fastboot_cmd() { timeout 20s fastboot -s "$serial" "$@"; }
+getvar() {
+    local output
+    output=$(fastboot_cmd getvar "$1" 2>&1) || die "$output"
+    awk -v key="$1:" '
+        { sub(/^\(bootloader\)[[:space:]]*/, "") }
+        index($0, key) == 1 { print substr($0, length(key) + 1) }
+    ' <<<"$output" | tr -d ' \r'
+}
+expect() {
+    local value
+    value=$(getvar "$1") || exit 1
+    [[ $value == "$2" ]] || die "Expected $1=$2, got $value"
+}
+check_fallback() {
+    expect "slot-successful:$source_slot" yes
+    expect "slot-unbootable:$source_slot" no
+}
+
+expect product alioth
+expect unlocked yes
+expect slot-count 2
+expect snapshot-update-status none
+expect current-slot "$source_slot"
+check_fallback
+fastboot_cmd --set-active="$target"
+expect current-slot "$target"
+check_fallback
+expect "slot-unbootable:$target" no
+expect "slot-successful:$target" no
+remaining=$(getvar "slot-retry-count:$target")
+[[ $remaining =~ ^[1-7]$ ]] || die "Unexpected retry count: $remaining"
+fastboot_cmd reboot

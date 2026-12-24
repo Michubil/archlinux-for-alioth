@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Prepare or publish an inactive Alioth system from a trusted slot bundle."""
+
+import argparse
+import fcntl
+import filecmp
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+BUNDLE = Path(__file__).resolve().parent
+USERDATA = Path("/dev/disk/by-partlabel/userdata")
+MARKER = BUNDLE / "alioth-mark-slot-successful"
+WRITER = BUNDLE / "alioth-write-boot"
+
+
+def run(*args):
+    subprocess.run(args, check=True)
+
+
+def output(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def image_release(image, slot):
+    with image.open("rb") as stream:
+        header = stream.read(4096)
+    if len(header) != 4096:
+        raise ValueError("short boot header")
+    magic, kernel, address, ramdisk, ramaddr, second, _, _, page, version = struct.unpack_from("<8s9I", header)
+    if (magic, address, ramaddr, second, page, version) != (b"ANDROID!", 0x80000, 0x2000000, 0, 4096, 0):
+        raise ValueError("unexpected Alioth boot image layout")
+    size = page + sum((length + page - 1) // page * page for length in (kernel, ramdisk))
+    if not kernel or not ramdisk or size != image.stat().st_size or size > 128 * 1024 * 1024:
+        raise ValueError("unexpected boot image length")
+    cmdline = header[64:576].split(b"\0", 1)[0].decode("ascii")
+    if header[608] or "root=" in cmdline or "androidboot.slot_suffix=" in cmdline or "--" in cmdline.split():
+        raise ValueError("unexpected boot arguments")
+    fields = cmdline.split()
+    for expected in ("rdinit=/init", "alioth.rootdev=PARTLABEL=userdata", f"alioth.rootsubvol=@slot_{slot}"):
+        key = expected.split("=")[0]
+        if [arg for arg in fields if arg.startswith(key + "=")] != [expected]:
+            raise ValueError(f"expected {expected} in boot image")
+    releases = [arg.removeprefix("alioth.release=") for arg in fields if arg.startswith("alioth.release=")]
+    if len(releases) != 1 or not re.fullmatch(r"[\w.+-]+-alioth-production", releases[0]):
+        raise ValueError("missing or invalid production kernel release")
+    return releases[0]
+
+
+def change_root(text, source, target):
+    lines = text.splitlines(keepends=True)
+    roots = []
+    for index, line in enumerate(lines):
+        fields = line.partition("#")[0].split()
+        if len(fields) >= 2 and fields[1] == "/":
+            roots.append(index)
+    if len(roots) != 1:
+        raise ValueError("expected one root mount in fstab")
+    index = roots[0]
+    fields = lines[index].split()
+    if len(fields) < 4 or fields[0] != "LABEL=arch-alioth" or fields[2] != "btrfs":
+        raise ValueError("unexpected root filesystem")
+    options = fields[3].split(",")
+    if [opt for opt in options if opt.startswith(("subvol=", "subvolid="))] != [f"subvol={source}"]:
+        raise ValueError(f"expected root subvol={source}")
+    lines[index] = lines[index].replace(f"subvol={source}", f"subvol={target}", 1)
+    return "".join(lines)
+
+
+def mounted_root(path):
+    device, filesystem, root = output(
+        "findmnt", "--nofsroot", "-nro", "SOURCE,FSTYPE,FSROOT", "-M", path
+    ).split()
+    if filesystem != "btrfs" or not USERDATA.samefile(device):
+        raise ValueError(f"{path} must mount the handset's Btrfs userdata")
+    return root
+
+
+def check_source(slot, top):
+    active = output(MARKER, "--check-source")
+    if active not in ("_a", "_b") or active == f"_{slot}":
+        raise ValueError("target must be the inactive slot")
+    if b"xiaomi,alioth" not in Path("/proc/device-tree/compatible").read_bytes().split(b"\0"):
+        raise ValueError("expected an Alioth device tree")
+    root = mounted_root("/")
+    if root != f"/@slot{active}" and (root, active) != ("/@", "_b"):
+        raise ValueError("running root does not match the confirmed source slot")
+    if mounted_root(top) != "/" or not (top / root[1:]).samefile("/"):
+        raise ValueError("mount userdata subvolid=5 at --top")
+    if Path("/var/lib/pacman/db.lck").exists():
+        raise ValueError("pacman database is locked")
+    return root[1:]
+
+
+def local_path(root, name):
+    path = root / name
+    if path.resolve() != path:
+        raise ValueError(f"unexpected symlink in candidate path {path}")
+    return path
+
+
+def check_snapshot(path):
+    # Btrfs subvolumes have distinct st_dev values even when not mounted.
+    if path.stat().st_ino != 256 or path.samefile("/"):
+        raise ValueError(f"expected an inactive Btrfs subvolume: {path}")
+    output("btrfs", "subvolume", "show", path)
+    for line in output("findmnt", "-rn", "-o", "FSROOT,TARGET").splitlines():
+        root, mount = line.split()
+        if Path(root).is_relative_to("/" + path.name) or Path(mount).is_relative_to(path):
+            raise ValueError(f"unmount {path} before publishing")
+
+
+def install_trial(root, release):
+    modules = BUNDLE / "modules" / release
+    dest = local_path(root, f"usr/lib/modules/{release}")
+    if not (modules / "modules.dep.bin").is_file() or not (modules / "modules.dep").stat().st_size:
+        raise ValueError("incomplete module indices")
+    if any(path.is_symlink() for path in modules.rglob("*")):
+        raise ValueError("unexpected symlink in modules")
+    if dest.exists():
+        # Replace only this release inside the unpublished snapshot.
+        shutil.rmtree(dest)
+    shutil.copytree(modules, dest)
+    for file in modules.rglob("*"):
+        if file.is_file() and not filecmp.cmp(file, dest / file.relative_to(modules), shallow=False):
+            raise ValueError(f"module staging mismatch: {file}")
+    if (
+        output("modinfo", "-b", root, "-k", release, "-F", "vermagic", "pkcs8_key_parser").split(" ")[0]
+        != release
+    ):
+        raise ValueError("module release mismatch")
+
+    units = local_path(root, "etc/systemd/system")
+    helpers = local_path(root, "usr/lib/alioth")
+    run("install", "-Dm755", "-t", helpers, MARKER, WRITER)
+    run("install", "-Dm644", "-t", units, BUNDLE / "alioth-trial.timer", BUNDLE / "alioth-trial.service")
+    run("systemctl", "--root", root, "--no-reload", "enable", "alioth-trial.timer")
+    run("sync", "-f", root)
+
+
+def check_dtbo(slot):
+    device = Path(f"/dev/disk/by-partlabel/dtbo_{slot}")
+    if not device.is_block_device() or output("blockdev", "--getsize64", device) != "33554432":
+        raise ValueError(f"unexpected DTBO partition: {device}")
+    with device.open("rb") as stream:
+        zeros = bytes(1024 * 1024)
+        if any(stream.read(len(zeros)) != zeros for _ in range(32)):
+            raise ValueError(f"{device} is not erased. Review first-time slot provisioning separately")
+
+
+def stage(args):
+    slot = args.slot
+    image = BUNDLE / "boot.img"
+    release = image_release(image, slot)
+    top = args.top.resolve(strict=True)
+    source = check_source(slot, top)
+    target = f"@slot_{slot}"
+    pending = local_path(top, target + ".new")
+    live = local_path(top, target)
+    print(f"Source {source}, candidate {pending}, target boot_{slot}, kernel {release}", flush=True)
+    if args.action == "plan":
+        check_dtbo(slot)
+        return
+    # Eight is above the largest value of the three-bit retry counter.
+    trial = f"_{slot} {release} 8\n"
+    if args.action == "prepare":
+        if pending.exists():
+            raise ValueError(f"{pending} already exists")
+        run("btrfs", "subvolume", "snapshot", "/", pending)
+        fstab = local_path(pending, "etc/fstab")
+        fstab.write_text(change_root(fstab.read_text(), source, target))
+        with local_path(pending, "etc/alioth-trial").open("x") as marker:
+            marker.write(trial)
+        print("Snapshot ready for offline updates. Boot partitions are unchanged.")
+        return
+
+    check_dtbo(slot)
+    check_snapshot(pending)
+    if local_path(pending, "etc/alioth-trial").read_text() != trial:
+        raise ValueError("snapshot is for another trial")
+    if live.exists():
+        if not args.replace_inactive:
+            raise ValueError("review the inactive subvolume before using --replace-inactive")
+        check_snapshot(live)
+    change_root(local_path(pending, "etc/fstab").read_text(), target, target)
+    if not (pending / "sbin/init").is_file() or (pending / "var/lib/pacman/db.lck").exists():
+        raise ValueError("missing init or unfinished package transaction")
+    install_trial(pending, release)
+    if check_source(slot, top) != source:
+        raise ValueError("source changed during staging")
+    run(WRITER, image, "--slot", f"_{slot}", "--yes")
+    if live.exists():
+        run("mv", "--exchange", "--no-copy", "-T", pending, live)
+        print(f"Displaced root remains at {pending}. Review it before removing it.")
+    else:
+        pending.rename(live)
+    run("sync", "-f", top)
+    print(f"Published {target}. Activate slot {slot} separately in bootloader Fastboot.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("action", choices=("plan", "prepare", "publish"))
+    parser.add_argument("--top", required=True, type=Path, help="Mounted Btrfs top level")
+    parser.add_argument("--slot", required=True, choices=("a", "b"))
+    parser.add_argument("--replace-inactive", action="store_true")
+    args = parser.parse_args()
+    if args.replace_inactive and args.action != "publish":
+        parser.error("--replace-inactive applies only to publish")
+    if os.geteuid():
+        parser.error("root privileges required")
+    with open("/run/alioth-stage.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        stage(args)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        sys.exit(f"{error}. Do not activate the target slot.")

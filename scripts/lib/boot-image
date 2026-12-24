@@ -76,8 +76,11 @@ assemble_boot_image() {
 }
 
 pack_boot_image() {
-    local cmdline
-    cmdline=$(boot_cmdline "$profile")
+    local cmdline slot=${1:-} destination=$output/boot-image
+    cmdline=$(boot_cmdline "$profile" "$slot" "$kernel_release")
+    if [[ -n $slot ]]; then
+        destination+="-$slot"
+    fi
     local userspace_cache=$project/out/toolchain/alpine-v3.25
     local tools=$userspace_cache/aarch64/files
     local tool
@@ -93,12 +96,15 @@ pack_boot_image() {
     stage=$(mktemp -d "$output/.boot-image.XXXXXX")
     trap 'rm -rf -- "$stage"' EXIT
     assemble_boot_image "$cmdline" "$tools" 2>&1 | tee "$stage/build.log"
+    if [[ -n $slot ]]; then
+        stage_update
+    fi
     check_kernel_build
     chmod 0755 "$stage"
-    if [[ -e $output/boot-image ]]; then
-        mv -T --exchange --no-copy -- "$stage" "$output/boot-image"
+    if [[ -e $destination ]]; then
+        mv -T --exchange --no-copy -- "$stage" "$destination"
     else
-        mv -T -- "$stage" "$output/boot-image"
+        mv -T -- "$stage" "$destination"
     fi
-    printf '%s boot image at %s\n' "$profile" "$output/boot-image/boot.img"
+    printf '%s boot image at %s\n' "$profile" "$destination/boot.img"
 }
