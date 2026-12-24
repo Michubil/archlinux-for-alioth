@@ -1,6 +1,6 @@
 # Alioth A/B system updates
 
-**Hardware validation pending.** The [running 7.4 installation](../devices/alioth/research/target-unit.md#linux-740-production-boot) uses B with root `@`. The first trial leaves both intact. Schedule the first switch with physical access to bootloader Fastboot. Obtain authorization for each handset phase, including reads, partition writes, activation, restart and GPT confirmation.
+**Hardware validation pending.** A system running B with root `@` can try A without replacing the running root or kernel. Use Wi-Fi SSH to stage an update. First-time DTBO preparation and slot activation require a USB host running Fastboot. Obtain authorization for each handset phase, including reads, partition writes, activation, restart and GPT confirmation.
 
 | Running system | Inactive target | Candidate root after publication |
 | --- | --- | --- |
@@ -50,7 +50,7 @@ Publication replaces the candidate's module directory for this release, enables 
 
 **Stop on any failure.** The boot partition write and Btrfs rename are separate operations. An interruption can leave the inactive slot incomplete. Stay on the confirmed source and repair the candidate before activating it.
 
-Enter bootloader Fastboot over USB. For remote maintenance with a USB host already available, `systemctl reboot --reboot-argument=bootloader` requests this mode on the handset. Verify entry before relying on it remotely. The [USB host helper](../scripts/activate-alioth-slot) requires GNU timeout and Android Fastboot. Select the known serial from `fastboot devices`.
+**If Wi-Fi is your only connection, stop here.** Fastboot ends the SSH session and cannot use the phone’s Wi-Fi. Connect a USB host with a data cable before entering [bootloader Fastboot](bringup.md#recovery). The [USB host helper](../scripts/activate-alioth-slot) requires GNU timeout and Android Fastboot. Select the known serial from `fastboot devices`.
 
 ```bash
 ./scripts/activate-alioth-slot "$SERIAL" a --activate

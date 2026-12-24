@@ -1,19 +1,31 @@
 # Alioth production boot image and Arch Linux ARM rootfs
 
-Build both images on the x86_64 host. Portable service settings live in [rootfs/server](../rootfs/server/), with board-specific [overlays](../devices/alioth/overlay/) and [tools](../devices/alioth/tools/). The [production boot record](../devices/alioth/research/target-unit.md#first-production-boot-on-linux-738) covers Btrfs expansion, systemd, USB SSH and manual B-slot confirmation.
+The installed system boots from local UFS. Manage it over Wi-Fi using SSH. USB NCM provides a separate management link when a host is attached. Bootloader Fastboot requires a USB data connection.
 
 ## Host build
 
-Follow the [kernel setup](../README.md#构建内核), [shared image preparation](../README.md#镜像共用依赖) and [production build commands](../README.md#构建生产镜像). Prepare the stock [WLAN files](../devices/alioth/server-hardware.md#firmware-input) and both upstream and stock [accelerator firmware](../devices/alioth/acceleration.md#firmware-staging) under `sources/reference/`.
+Complete the [host setup](kernel-build.md#host-setup-and-build-options) and [boot image prerequisites](kernel-build.md#boot-image-prerequisites). Stage the [accelerator firmware](../devices/alioth/acceleration.md#firmware-staging) under `sources/reference/`, including the upstream `linux-firmware/` tree for Adreno SQE and GMU.
 
-- For a new production SSH identity, run `ssh-keygen -t mldsa44-ed25519 -f ~/.ssh/K40` once and pass `--ssh-key ~/.ssh/K40.pub`. RAM bring-up uses Ed25519.
-- An iwd PSK profile is optional for USB commissioning. The builder preserves its network-specific filename under `/var/lib/iwd/`. Keep private keys and PSK profiles outside the repository.
-- The [builder](../scripts/build-rootfs) needs root for loop mounts, Btrfs subvolumes and file ownership. Package installation uses QEMU and the host DNS settings. The installed system uses systemd-resolved.
-- Check `zramctl`, `swapon --show` and `sysctl vm.swappiness vm.page-cluster` against the [swap](../devices/alioth/overlay/etc/systemd/zram-generator.conf) and [VM settings](../devices/alioth/overlay/etc/sysctl.d/90-zram.conf) after boot.
+For a new installation, build the boot image and Btrfs image from the same production kernel. The [rootfs builder](../scripts/build-rootfs) needs root for loop mounts and file ownership. Package installation uses the host DNS settings and requires an enabled `qemu-aarch64` binfmt handler.
+
+```bash
+sudo pacman -S --needed btrfs-progs qemu-user-static qemu-user-static-binfmt
+./scripts/build-kernel alioth production
+./scripts/build-production-boot-image alioth
+sudo ./scripts/build-rootfs alioth \
+    --ssh-key /path/to/authorized-key.pub \
+    --wifi-psk /path/to/network.psk
+```
+
+Supply one SSH public key. Keep the private key and iwd profile outside the repository. The builder preserves the profile's network-specific filename in `/var/lib/iwd/`. Omit `--wifi-psk` only if you can configure Wi-Fi after connecting over USB.
+
+## Artifacts
+
+Under `out/alioth/<tag>/production/`, use `boot-image/boot.img` and `rootfs/archlinux-alioth-btrfs.img` for initial installation. Keep the root image at mode `0600` because it can contain Wi-Fi credentials. Regenerate both images if you [rebuild the kernel](kernel-build.md#build-artifacts) between packaging steps. For an installed system, follow [boot slot updates](#boot-slot-updates).
 
 ## Boot display
 
-The [production initramfs](../initramfs/production/init) writes one black frame through simplefb before waiting for the root partition. The console stays on `ttynull`. The panel can remain powered while black. If the framebuffer is unavailable or the write fails, boot continues and the kernel log records `could not clear the bootloader splash`. Rebuild both the production kernel and boot image to apply this change.
+The [production initramfs](../initramfs/production/init) writes one black frame through simplefb before waiting for the root partition. The console stays on `ttynull`. The panel can remain powered while black. If the framebuffer is unavailable or the write fails, boot continues and the kernel log records `could not clear the bootloader splash`. See the [display configuration](../devices/alioth/config/production.config).
 
 ## Offline clock recovery
 
@@ -23,13 +35,7 @@ The [downstream RTC patch](../devices/alioth/patches/0007-rtc-pm8xxx-keep-alioth
 
 On production systems, `alioth-rtc-save.path` watches the timesyncd synchronization marker. The save service also runs at multi-user startup to cover an earlier sync. It records the raw counter and UTC seconds together in `/var/lib/alioth-rtc/sample`. Before timesyncd starts on the next boot, `alioth-rtc-restore.service` advances the system clock by the elapsed counter time relative to that sample. It skips a missing sample, a backwards counter or a gap over 366 days. The first boot still needs NTP. Do not transfer the sample between phones.
 
-For an existing rootfs, install the [helper](../devices/alioth/tools/alioth-rtc) as `/usr/lib/alioth/alioth-rtc` (0755) and the three `alioth-rtc-*` [units](../devices/alioth/overlay/etc/systemd/system/) under `/etc/systemd/system/`. Update the helper and units together before switching kernels. Reload systemd and enable all three units. Production #3 samples remain compatible. On that kernel the helper only restores system time; it never calls `hwclock`. A kernel-only update does not install the new helper or grant the save unit `CAP_SYS_TIME`. After a synchronized boot, check the sample and compare `date -u` on an offline restart with an independent clock.
-
-## Artifacts
-
-For a new installation, build both images from the same `production` kernel build. If you rebuild the kernel between packaging steps, regenerate both images to keep the kernel and modules in sync. For an installed Btrfs root, follow [boot slot updates](#boot-slot-updates).
-
-Treat the root image as sensitive because it can contain a Wi-Fi PSK. Keep it at mode `0600`. See [artifact paths](../README.md#构建生产镜像) and [stale builds](kernel-build.md#build-artifacts).
+For an existing rootfs, install the [helper](../devices/alioth/tools/alioth-rtc) as `/usr/lib/alioth/alioth-rtc` (0755) and the three `alioth-rtc-*` [units](../devices/alioth/overlay/etc/systemd/system/) under `/etc/systemd/system/`. Update the helper and units together before switching kernels. Reload systemd and enable all three units.
 
 ## Storage migration and recovery
 
@@ -45,9 +51,9 @@ The separate devfreq entry sets a 300 MHz floor to keep [short synchronous reads
 
 Complete [pre-migration checks](testing.md#before-storage-migration) and obtain explicit storage migration authorization before deploying to `userdata`. Preserve Android slot A and the existing filesystem throughout bring-up. Run [P0 stability checks](testing.md#p0-stability-on-the-installed-system) and [P1 workloads](testing.md#functional-hardware) from the installed system.
 
-Use [manual Fastboot entry](bringup.md#recovery) if production fails to boot. Hold **Volume Down + Power** and check `fastboot devices` on the NAS. The [pre-migration B-slot procedure](bringup.md#deploying-to-inactive-slot-b) relies on Android completing startup to restore A's success flag. After migration, treat Android startup on A as unverified.
+If production fails to boot, connect a USB host, enter [Fastboot manually](bringup.md#recovery) and check `fastboot devices` on that host. The [pre-migration B-slot procedure](bringup.md#deploying-to-inactive-slot-b) relies on Android completing startup to restore A's success flag. After migration, treat Android startup on A as unverified.
 
-The [initramfs](../initramfs/production/init) mounts the local Btrfs root independently of ABL’s appended `root=` argument. The earlier `alioth.root=` spelling suppressed the bootloader’s slot suffix on this handset. [B-slot confirmation record](../devices/alioth/research/target-unit.md#slot-confirmation)
+The [initramfs](../initramfs/production/init) mounts the local Btrfs root independently of ABL’s appended `root=` argument. Use `alioth.rootdev=` to preserve the bootloader’s slot suffix. [B-slot confirmation record](../devices/alioth/research/target-unit.md#slot-confirmation)
 
 Production uses `console=ttynull` to provide `/dev/console` on the headless kernel. On a root mount failure, PID 1 logs to `/dev/kmsg` and requests a reboot after 15 seconds. The `alioth.rescue=1` shell requires an interactive console. The production initramfs has neither ACM nor SSH. Its USB management service starts only after the root handoff.
 
@@ -55,13 +61,15 @@ The kernel requests panic on oops and a 10-second panic timeout. The system conf
 
 ## First boot and services
 
+Portable service settings live in [rootfs/server](../rootfs/server/), with board-specific [overlays](../devices/alioth/overlay/) and [tools](../devices/alioth/tools/). Check `zramctl`, `swapon --show` and `sysctl vm.swappiness vm.page-cluster` against the [swap](../devices/alioth/overlay/etc/systemd/zram-generator.conf) and [VM settings](../devices/alioth/overlay/etc/sysctl.d/90-zram.conf) after boot.
+
 The production kernel provides `pkcs8_key_parser` for Arch’s boot-time module list. Check `modinfo pkcs8_key_parser` and `sysctl kernel.sysrq` after boot. The default mask of 16 allows keyboard SysRq sync only, matching systemd. Serial SysRq is disabled. Privileged writes to `/proc/sysrq-trigger` bypass the mask.
 
 | Component | Implemented behavior | Evidence to collect on Alioth |
 | --- | --- | --- |
 | Root filesystem | The [root mount](../devices/alioth/overlay/etc/fstab) uses `x-systemd.growfs` to grow Btrfs to the size of the existing partition at boot. | Check `systemd-growfs-root.service` and the filesystem size independently of Wi-Fi provisioning. |
 | [Wi-Fi MAC](../devices/alioth/tools/alioth-provision-wlan) | When `/etc/systemd/network/10-alioth-wlan.link` is missing or empty, read `/wlan_mac.bin` from `PARTLABEL=persist` using ext4 `ro,noload`. Publish the link file atomically. Apply and verify the address if `wlan0` already exists. | Check the file and live MAC. A failed read leaves provisioning pending. On subsequent boots udev applies the saved address when the interface appears. |
-| Networking | The [board iwd configuration](../devices/alioth/overlay/etc/iwd/main.conf) preserves the provisioned ath11k interface and disables Wi-Fi power saving. Networkd runs [DHCP on ath11k stations](../devices/alioth/overlay/etc/systemd/network/20-wlan.network). Resolved and timesyncd handle DNS and time sync. | Confirm `iwctl station wlan0 show` finds a station after boot. Verify 5 GHz association, reconnect, power-save state, DNS and time sync without NAS. |
+| Networking | The [board iwd configuration](../devices/alioth/overlay/etc/iwd/main.conf) preserves the provisioned ath11k interface and disables Wi-Fi power saving. Networkd runs [DHCP on ath11k stations](../devices/alioth/overlay/etc/systemd/network/20-wlan.network). Resolved and timesyncd handle DNS and time sync. | Confirm `iwctl station wlan0 show` finds a station after boot. Verify 5 GHz association, reconnect, power-save state, DNS, time sync and SSH with USB disconnected. |
 | USB access | On UDC discovery, [usb-gadget.target](https://man7.org/linux/man-pages/man7/systemd.special.7.html) starts [Alioth NCM](../devices/alioth/overlay/etc/systemd/system/alioth-usb-ncm.service). The service retries failed gadget setup after 15 seconds. Networkd matches [the gadget driver and device MAC](../devices/alioth/overlay/etc/systemd/network/30-usb-debug.network) and configures `debug0` at `192.168.77.2/30` with `ConfigureWithoutCarrier=yes`. OpenSSH starts separately. | Verify key login and traffic in both directions with Wi-Fi unavailable. Check delayed attach and reconnect. A TX stall after a successful bind bypasses the service retry. |
 
 The [DWC3 rule](../devices/alioth/overlay/etc/udev/rules.d/80-alioth-usb.rules) batches IOTLB invalidations for the USB controller to reduce NCM interrupt processing. Check that `/sys/bus/platform/devices/a600000.usb/iommu_group/` contains only `a600000.usb` under `devices/` and reports `DMA-FQ` in `type`. The controller can retain DMA access to unmapped pages until the next flush. Remove the USB rule and reboot to restore strict invalidation.
@@ -70,7 +78,7 @@ After binding the gadget, [alioth-usb-ncm](../devices/alioth/tools/alioth-usb-nc
 
 ## Manual slot confirmation
 
-The operator confirms each newly activated production slot over SSH. Bootloader retries remain limited until confirmation. On first boot, log in over USB, check that systemd reached `multi-user.target`, verify a write to the local Btrfs root and review the running slot before rebooting.
+The operator confirms each newly activated production slot over SSH. Bootloader retries remain limited until confirmation. Log in over the intended management route, check that systemd reached `multi-user.target`, verify a write to the local Btrfs root and review the running slot before rebooting.
 
 Run these read-only commands as root on the handset.
 

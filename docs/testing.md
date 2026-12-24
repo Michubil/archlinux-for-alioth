@@ -13,11 +13,11 @@ sudo pacman -S --needed actionlint lychee python ruff shellcheck systemd
 ./scripts/check-project alioth
 ```
 
-Host regressions use sample firmware in a temporary root. [Kernel validation](kernel-build.md#build-checks) uses the compiled outputs. Full images require [local firmware and packaging tools](../README.md#镜像共用依赖). Driver initialization and workload results require device evidence.
+Host regressions use sample firmware in a temporary root. [Kernel validation](kernel-build.md#build-checks) uses the compiled outputs. Full images require [local firmware and packaging tools](kernel-build.md#boot-image-prerequisites). Driver initialization and workload results require device evidence.
 
 ## Device acceptance
 
-Obtain explicit authorization for each phase, including direct and NAS-mediated reads. The [inactive slot B procedure](bringup.md#deploying-to-inactive-slot-b) applies before storage migration. For an installed system, follow [production slot updates](production.md#boot-slot-updates). Record the running release, slot and hardware observations in the [target-unit log](../devices/alioth/research/target-unit.md).
+Obtain explicit authorization for each phase, including reads through a USB host. The [inactive slot B procedure](bringup.md#deploying-to-inactive-slot-b) applies before storage migration. For an installed system, follow [production slot updates](production.md#boot-slot-updates). Record the running release, slot and hardware observations in the [target-unit log](../devices/alioth/research/target-unit.md).
 
 ### Before storage migration
 
@@ -25,9 +25,9 @@ Run the following checks from the RAM image over USB with Wi-Fi disconnected and
 
 | Scope | Acceptance evidence |
 | --- | --- |
-| P0 boot and access | From the laptop, SSH to the NAS and confirm USB access to the handset in the authorized flashing mode. After RAM boot, verify peripheral-only USB attach, [NCM SSH and the ACM console](bringup.md#connecting-over-usb). Confirm access returns after an authorized reboot. |
+| P0 boot and access | Connect a USB host and verify that it detects the handset in the authorized flashing mode. After RAM boot, verify peripheral-only USB attach, [NCM SSH and the ACM console](bringup.md#connecting-over-usb). Confirm access returns after an authorized reboot. |
 | P0 platform | Verify read-only UFS discovery, target partition labels and sizes, and Ramoops retention across a warm restart. |
-| P0 recovery | Confirm [manual Fastboot access](bringup.md#recovery) and USB detection on the NAS. While Android still owns `userdata`, verify the return to a successful A slot. |
+| P0 recovery | Confirm [manual Fastboot access](bringup.md#recovery) and detection by the USB host. While Android still owns `userdata`, verify the return to a successful A slot. |
 
 Complete these checks and obtain explicit [storage migration authorization](production.md#storage-migration-and-recovery) before writing `userdata`.
 
@@ -54,9 +54,9 @@ Run P1 on the installed Arch Linux ARM system after local boot and USB managemen
 
 | Scope | Acceptance evidence |
 | --- | --- |
-| P1 Wi-Fi | Verify QCA6390 enumeration behind the SM8250 PCIe root port at cold boot and after resume. Confirm K11A board selection and compare the generated MAC configuration with the live address across boots. Check station discovery and scanning through iwd. Verify 5 GHz association, traffic, reconnect, DNS, time sync and SSH without the NAS. |
+| P1 Wi-Fi | Verify QCA6390 enumeration behind the SM8250 PCIe root port at cold boot and after resume. Confirm K11A board selection and compare the generated MAC configuration with the live address across boots. Check station discovery and scanning through iwd. Verify 5 GHz association, traffic, reconnect, DNS, time sync and SSH with USB disconnected. |
 | P1 GPU | Query GPU ID on the DRM render node to exercise firmware loading. Repeat a native Mesa workload across idle and wake cycles. Check render readback, process exit, GMU timeouts, SMMU faults and clean reboot. |
 | P1 VPU | Identify Venus nodes by role. Verify 4K HEVC Main 10 decode, NV12 encoder input, output dimensions and drain to end-of-stream. Check SMMU, firmware and clock errors after each workload. Verify buffer exchange and HDR conversion before claiming the combined path. |
 | P1 DSP | For ADSP and CDSP separately, verify firmware startup, GLINK, FastRPC device creation, native calls on the required domains and restart behavior. With ADSP FastRPC bound, confirm the 8 MiB heap is reserved outside CMA and check for stalls or external aborts under memory pressure and read-only UFS traffic. |
 
-Record GPU, VPU and DSP results separately in the [target-unit log](../devices/alioth/research/target-unit.md). Check Docker without the NAS and exercise optional NAS mounts separately.
+Record GPU, VPU and DSP results separately in the [target-unit log](../devices/alioth/research/target-unit.md). Check Docker with network storage unavailable. Exercise optional remote mounts separately.

@@ -1,12 +1,12 @@
 # Alioth bring-up and recovery
 
-The first successful slot B boot on the China Redmi K40 (`M2012K11AC`, `OS1.0.3.0.TKHCNXM`) used Linux `7.3.7-alioth-bringup` and a standalone AArch64 initramfs. [Target unit capture](../devices/alioth/research/target-unit.md)
+The bring-up image runs from RAM and provides SSH over USB NCM and a serial console over USB ACM. Flashing it changes the boot partition. The procedure below assumes Android still owns `userdata`. For an installed Linux system, see [production updates](production.md#boot-slot-updates).
 
 ## Boot chain and image format
 
 The [board configuration](../devices/alioth/boot.conf) defines the AOSP v0 header and payload offsets. The kernel payload contains `gzip(wrapper + Image)` followed by the raw DTB. The separate gzip `newc` initramfs starts 32 MiB from the base so the decompressed kernel fits. The [packer](../scripts/lib/boot-image) checks the payload sizes and compares the unpacked contents.
 
-ABL placed production #3 at `0xa0080000` despite the v0 header requesting +2 MiB. Both profiles now use a [wrapper](../scripts/wrap-arm64-image) following the [arm64 boot protocol](https://docs.kernel.org/arch/arm64/booting.html) and the [arm64 maintainers' suggestion](https://www.spinics.net/lists/kernel/msg5873936.html). Its header advertises +512 KiB. A single unconditional branch skips 1.5 MiB to the unchanged Linux Image, preserving the live FDT pointer in x0. The effective size includes the prefix and BSS; Linux still has 30 MiB before the ramdisk. This is a non-EFI path only.
+Both profiles use a [wrapper](../scripts/wrap-arm64-image) following the [arm64 boot protocol](https://docs.kernel.org/arch/arm64/booting.html) and the [arm64 maintainers' suggestion](https://www.spinics.net/lists/kernel/msg5873936.html). Its header advertises +512 KiB. A single unconditional branch skips 1.5 MiB to the unchanged Linux Image, preserving the live FDT pointer in x0. The effective size includes the prefix and BSS. Linux has 30 MiB before the ramdisk. This is a non-EFI path only.
 
 Verify the decompressed payload and then check `/proc/iomem` as root on the handset. With the same ABL base, expect `Kernel code` at `0xa0200000` and no `Kernel image misaligned at boot` in the current kernel log. A matching Android header alone is not proof of placement.
 
@@ -16,9 +16,12 @@ The installed Alioth ABL blocks `fastboot boot` while the active slot retains it
 
 ## Host build and artifacts
 
-Follow the [host setup](../README.md#构建内核) and [shared image preparation](../README.md#镜像共用依赖). The [userspace preparation script](../scripts/prepare-initramfs-userspace) pins BusyBox, Dropbear and the AArch64 libraries.
+Complete the [build setup](kernel-build.md#host-setup-and-build-options) and [boot image prerequisites](kernel-build.md#boot-image-prerequisites). Keep the Ed25519 private key outside the repository. Supply the public key to the packer.
 
-Use an Ed25519 identity in a persistent private directory outside the project. For a new identity, run `ssh-keygen -t ed25519 -f /path/to/private/id_ed25519`. Supply its public key to the [bring-up build](../README.md#构建-bring-up-启动镜像).
+```bash
+./scripts/build-kernel alioth bringup
+./scripts/build-boot-image alioth /path/to/private/id_ed25519.pub
+```
 
 Find `boot.img`, the kernel payload, DTB, initramfs, build log and package list in `out/alioth/<tag>/bringup/boot-image/`. The initramfs relies on built-in drivers and includes the K11A WLAN firmware and signed regulatory database.
 
@@ -26,9 +29,7 @@ BusyBox PID 1 mounts virtual and RAM filesystems. Inspect the enumerated UFS par
 
 ## Deploying to inactive slot B
 
-Obtain explicit authorization for the intended phone operations, including any NAS-mediated access. The following procedure covers the bring-up image while Android still owns `userdata`. [Production migration](production.md#storage-migration-and-recovery) has separate requirements.
-
-Build on the laptop and transfer the selected `boot.img` to the NAS. SSH to the NAS to run ADB or Fastboot on its USB connection to the handset. After the RAM boot, the same cable carries NCM and ACM.
+Connect the phone to a Linux host with a USB data cable. Run Fastboot on that host. If you built the image elsewhere, transfer the selected `boot.img` first. The same cable carries NCM and ACM after boot.
 
 Before each write, verify the current device state. Slot A must be active, bootable and marked successful, and B must be inactive. In bootloader Fastboot, check for `a`, `no` and `yes`, respectively, from these queries.
 
@@ -38,7 +39,7 @@ fastboot getvar slot-unbootable:a
 fastboot getvar slot-successful:a
 ```
 
-Stop if the slot state is unknown or differs. Preserve all slot A partitions. Confirm the latest [bring-up build](../README.md#构建-bring-up-启动镜像) succeeded for the pinned tag in [device.conf](../devices/alioth/device.conf). A failed build can leave an earlier `boot.img` at the same path.
+Stop if the slot state is unknown or differs. Preserve all slot A partitions. Confirm the [bring-up build](#host-build-and-artifacts) succeeded for the pinned tag in [device.conf](../devices/alioth/device.conf).
 
 On this handset, `fastboot --set-active=a` clears the success flag for A. Let Android on A finish booting and mark itself successful. Return to Fastboot and repeat the three checks before updating B.
 
@@ -48,7 +49,7 @@ If slot B still contains its stock DTBO and erasure is explicitly authorized, ru
 
 ### Install or update the image
 
-With `dtbo_b` already erased, write only `boot_b`. Run this from the NAS directory containing the transferred image for the configured tag.
+With `dtbo_b` already erased, run this from the directory containing the selected image on the USB host.
 
 ```bash
 fastboot flash boot_b ./boot.img
@@ -65,23 +66,23 @@ For an authorized remote update from rooted Android on slot A, confirm the same 
 
 ## Connecting over USB
 
-On the NAS, find the NCM interface with MAC `02:4b:34:30:00:01` (`ip -br link`) and assign `192.168.77.1/30`:
+On the USB host, find the NCM interface by its MAC address and assign `192.168.77.1/30`.
 
 ```bash
-usb_if=enp3s0f0u10
+usb_if=$(ip -br link | awk '$3 == "02:4b:34:30:00:01" {print $1}')
 sudo ip addr replace 192.168.77.1/30 dev "$usb_if"
 sudo ip link set dev "$usb_if" up
 ```
 
-From the laptop's repository root, use the NAS as the SSH jump host. Replace `nas` with its SSH alias.
+From the repository root on the USB host, connect using the key selected at build time. The RAM environment generates a new host key on each boot. Reuse the session directory until the next reboot.
 
 ```bash
 ssh_state=$(mktemp -d /tmp/k40-ssh-session.XXXXXX)
-ssh -F devices/alioth/config/bringup-ssh.conf -o 'ProxyCommand=ssh -W %h:%p nas' \
+ssh -F devices/alioth/config/bringup-ssh.conf \
     -o UserKnownHostsFile="$ssh_state/known_hosts" -i /path/to/private/id_ed25519 alioth-bringup
 ```
 
-For the ACM serial console, open `/dev/ttyACM0` on the NAS at `115200` baud (`picocom --baud 115200 /dev/ttyACM0`) and press Enter.
+For the ACM serial console, run `picocom --baud 115200 /dev/ttyACM0` on the USB host and press Enter.
 
 If NCM receives packets but its transmit count stays at zero, check `cat /proc/net/dev` over ACM. On the handset, cycle only the debug interface and check the address before retrying SSH.
 

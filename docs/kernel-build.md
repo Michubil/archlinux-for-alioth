@@ -2,9 +2,33 @@
 
 ## Host setup and build options
 
-[Host setup](../README.md#构建内核) · [Build command](../scripts/build-kernel) · [Pinned release](../devices/alioth/device.conf)
+Run these commands from the project root on x86_64 Arch Linux with Python 3.14. Keep the full Linux Stable checkout at `sources/linux/`. Skip the clone if it already exists.
 
-Set `JOBS` to limit parallelism or `CCACHE=1` to reuse compiler outputs.
+```bash
+sudo pacman -S --needed base-devel git extra/clang extra/llvm extra/lld extra/bc kmod openssl python uv swig
+git clone https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git sources/linux
+./scripts/prepare-dtschema
+```
+
+The [kernel builder](../scripts/build-kernel) loads the DT schema environment and verifies the [pinned tag and commit](../devices/alioth/device.conf). If the tag is missing from an existing checkout, fetch it with `source devices/alioth/device.conf && git -C sources/linux fetch origin tag "$KERNEL_TAG"`.
+
+Choose a [profile](#kernel-profiles). Set `JOBS` to limit parallelism or `CCACHE=1` to reuse compiler outputs.
+
+```bash
+./scripts/build-kernel alioth bringup
+./scripts/build-kernel alioth production
+```
+
+## Boot image prerequisites
+
+Both image profiles need the [K11A WLAN firmware](../devices/alioth/server-hardware.md#firmware-input), the signed wireless regulatory database and a shared [initramfs userspace](../scripts/prepare-initramfs-userspace).
+
+```bash
+sudo pacman -S --needed android-tools cpio curl dtc gzip libarchive openssh util-linux wireless-regdb
+./scripts/prepare-initramfs-userspace
+```
+
+Continue with the [RAM image](bringup.md#host-build-and-artifacts) or [installed system](production.md#host-build). Check the exit status of both the kernel build and the packer before deploying. A failed run can leave an old image at the same path.
 
 ## Upgrading Linux Stable
 
@@ -23,7 +47,7 @@ for profile in bringup production; do
 done
 ```
 
-Both builds generate a small archive from [devices.list](../initramfs/devices.list) using the same Kbuild tools as the boot packers. Linux 7.4 moved both tools to `scripts/`. Rebuild the [boot images](../README.md#镜像共用依赖) with local firmware and use matching production modules before [device acceptance](testing.md#device-acceptance).
+Both builds generate a small archive from [devices.list](../initramfs/devices.list) using the same Kbuild tools as the boot packers. Rebuild the [boot images](#boot-image-prerequisites) with local firmware and use matching production modules before [device acceptance](testing.md#device-acceptance).
 
 For a kernel-only update, follow the [production module and slot procedure](production.md#boot-slot-updates).
 

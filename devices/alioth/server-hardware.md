@@ -54,4 +54,4 @@ The driver does not write SDAM, program charging thresholds, change USB current 
 
 SM8250 TSENS provides CPU cooling maps. Three PMIC die sensors and five populated PMIC ADC5 board thermistors (`cpu_board`, `quiet_board`, `usb_connector`, `charger_board`, `wifi_board` on channel `0x52` with PM8150L GPIO5 in high impedance) report live temperatures; unpopulated `xo_therm` (`0x4c`) is omitted. EPSS/PSCI handle frequency and idle, and `qcom_wdt` exposes `/dev/watchdog0` and sysfs state.
 
-The NAS USB connection limited input current to 500 mA and the battery discharged under all-core load. [Measurements](research/target-unit.md#cpu-and-thermal-measurements) · [Pending checks](research/target-unit.md#remaining-follow-ups)
+During the recorded USB test, input current was limited to 500 mA and the battery discharged under all-core load. Check the current limit with the intended power supply. [Measurements](research/target-unit.md#cpu-and-thermal-measurements) · [Pending checks](research/target-unit.md#remaining-follow-ups)
