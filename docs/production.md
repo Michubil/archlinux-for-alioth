@@ -55,6 +55,8 @@ The kernel requests panic on oops and a 10-second panic timeout. The system conf
 
 ## First boot and services
 
+The production kernel provides `pkcs8_key_parser` for Arch’s boot-time module list. Check `modinfo pkcs8_key_parser` and `sysctl kernel.sysrq` after boot. The default mask of 16 allows keyboard SysRq sync only, matching systemd. Serial SysRq is disabled. Privileged writes to `/proc/sysrq-trigger` bypass the mask.
+
 | Component | Implemented behavior | Evidence to collect on Alioth |
 | --- | --- | --- |
 | Root filesystem | The [root mount](../devices/alioth/overlay/etc/fstab) uses `x-systemd.growfs` to grow Btrfs to the size of the existing partition at boot. | Check `systemd-growfs-root.service` and the filesystem size independently of Wi-Fi provisioning. |
