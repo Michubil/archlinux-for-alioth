@@ -12,6 +12,7 @@ The [Linux 7.4 review](research/sources.md#linux-74-on-alioth) covers both profi
 | [0002](patches/0002-power-supply-add-pm8150b-telemetry.patch) | Read PM8150B SMB5 charger and Gen4 fuel gauge data without changing firmware charge settings. |
 | [0007](patches/0007-rtc-pm8xxx-keep-alioth-epoch-in-memory.patch) | Apply a [volatile UTC offset](../../docs/production.md#offline-clock-recovery) while preserving the shared PM8150 counter. |
 | [0011](patches/0011-power-supply-pm8150b-battery-monitoring.patch) | Extend 0002 with [battery monitoring](server-hardware.md#power-supply-interfaces) and read-only firmware history. Handset verification is pending. |
+| [0012](patches/0012-nvmem-qcom-spmi-sdam-match-register-offset-window.patch) | Register the full SPMI peripheral offset window in `qcom-spmi-sdam` so Linux 7.4 `nvmem` range checks do not reject valid SDAM cells above `sdam->size`. |
 
 ## Board integration
 
