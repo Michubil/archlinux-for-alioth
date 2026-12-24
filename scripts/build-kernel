@@ -85,8 +85,6 @@ kbuild=$output/kbuild
 stamp=$release_dir/.source-inputs
 staged_diff=$release_dir/.source-diff
 mkdir -p "$kbuild"
-exec 9>"$release_dir/.build.lock"
-flock 9
 
 build() {
     local started=$SECONDS
@@ -176,15 +174,26 @@ build() {
     printf 'Elapsed %d s\n' "$((SECONDS - started))"
 }
 
-state=$output/kernel-build.state
-# An interrupted rebuild can leave a partially updated Kbuild tree.
-rm -f -- "$state"
-state_stage=$(mktemp -d "$output/.kernel-build.XXXXXX")
-trap 'rm -rf -- "$state_stage"' EXIT
-kernel_inputs_state > "$state_stage/inputs"
-build 2>&1 | tee "$output/build.log"
-kernel_build_state "$output" > "$state_stage/state" || die 'Could not record the completed kernel build'
-kernel_inputs_state | cmp -s -- "$state_stage/inputs" - || die 'Kernel inputs changed during the build'
-[[ -f $stamp ]] || die "Missing source input stamp for $kernel_source"
-check_kernel_source
-mv -T -- "$state_stage/state" "$state"
+build_and_record() (
+    local state=$output/kernel-build.state
+    state_stage=$(mktemp -d "$output/.kernel-build.XXXXXX")
+    trap 'rm -rf -- "$state_stage"' EXIT
+
+    # Configuration and shell functions are already loaded when we queue.
+    kernel_inputs_state > "$state_stage/inputs"
+    exec 9>"$release_dir/.build.lock"
+    flock 9
+    kernel_inputs_state | cmp -s -- "$state_stage/inputs" - ||
+        die 'Kernel inputs changed while waiting for the build lock. Restart the build.'
+
+    # An interrupted rebuild can leave a partially updated Kbuild tree.
+    rm -f -- "$state"
+    build 2>&1 | tee "$output/build.log"
+    kernel_build_state "$output" > "$state_stage/state" || die 'Could not record the completed kernel build'
+    kernel_inputs_state | cmp -s -- "$state_stage/inputs" - || die 'Kernel inputs changed during the build'
+    [[ -f $stamp ]] || die "Missing source input stamp for $kernel_source"
+    check_kernel_source
+    mv -T -- "$state_stage/state" "$state"
+)
+
+build_and_record
