@@ -1,0 +1,13 @@
+[Unit]
+Description=Allow ten minutes for manual confirmation of a new Alioth root
+ConditionPathExists=/etc/alioth-trial
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Timer]
+OnBootSec=10min
+AccuracySec=1s
+
+[Install]
+WantedBy=sysinit.target

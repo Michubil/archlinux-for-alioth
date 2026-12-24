@@ -20,6 +20,7 @@ import argparse
 import fcntl
 import os
 import struct
+import subprocess
 import sys
 import zlib
 from contextlib import nullcontext
@@ -33,6 +34,8 @@ NAME_OFF = 56
 SECTOR_SIZE = 4096
 BOOT_LABELS = ("boot_a", "boot_b")
 MAX_GPT_SPAN_BYTES = 1024 * 1024
+TRIAL = Path("/etc/alioth-trial")
+EXPIRED = Path("/run/alioth-trial-expired")
 
 
 def log(*args):
@@ -132,6 +135,43 @@ def boot_disk():
     return Path("/dev") / disk.name, slots
 
 
+def trial_state(suffix, cmdline):
+    if not TRIAL.exists():
+        return None
+    slot, release, remaining = TRIAL.read_text().split()
+    expected = f"@slot{suffix}"
+    root = subprocess.check_output(["findmnt", "-nro", "FSROOT", "/"], text=True).strip()
+    if slot != suffix or root != f"/{expected}" or release != os.uname().release:
+        raise ValueError("trial does not match the running slot, root and kernel")
+    for key, value in (("alioth.rootsubvol", expected), ("alioth.release", release)):
+        if [arg for arg in cmdline if arg.startswith(key + "=")] != [f"{key}={value}"]:
+            raise ValueError(f"unexpected {key} in trial")
+    if not 0 <= int(remaining) <= RETRY_MAX + 1:
+        raise ValueError("invalid trial retry limit")
+    return int(remaining)
+
+
+def expire_trial(attr, fallback, previous):
+    if previous is None or attr & (1 << SUCCESS_BIT):
+        return
+    if fallback & (1 << UNBOOT_BIT) or not fallback & (1 << SUCCESS_BIT):
+        raise ValueError("refusing timed reboot without a successful fallback")
+    remaining = (attr >> RETRY_BIT) & RETRY_MAX
+    if remaining >= previous:
+        raise ValueError("ABL did not consume a retry, refusing a reboot loop")
+    # Persist the last observed count before requesting a reset. ABL owns retry accounting.
+    slot, release, _ = TRIAL.read_text().split()
+    tmp = TRIAL.with_suffix(".new")
+    with tmp.open("x") as stream:
+        stream.write(f"{slot} {release} {remaining}\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    tmp.replace(TRIAL)
+    EXPIRED.touch()
+    log(f"unconfirmed trial expired with {remaining} ABL retries left")
+    subprocess.run(["systemctl", "--no-block", "reboot"], check=True)
+
+
 def inspect_or_mark(fd, slots, args):
     last_lba = os.lseek(fd, 0, os.SEEK_END) // SECTOR_SIZE - 1
     primary = Gpt(fd, 1, last_lba)
@@ -168,6 +208,21 @@ def inspect_or_mark(fd, slots, args):
     attr = primary.attr(index)
     if attr & (1 << UNBOOT_BIT):
         raise ValueError(f"{name} is marked unbootable")
+    if args.print_active or args.check_source or args.expire_trial:
+        if primary.entries != backup.entries:
+            raise ValueError("primary and backup GPT entries differ")
+        if args.expire_trial:
+            other = next(index for label, index in slots.items() if label != name)
+            expire_trial(attr, primary.attr(other), trial_state(suffix, cmdline))
+            return
+        if args.check_source and (not attr & (1 << SUCCESS_BIT) or TRIAL.exists()):
+            raise ValueError("confirm the running system before preparing another slot")
+        print(suffix)
+        return
+
+    trial = trial_state(suffix, cmdline)
+    if trial is not None and EXPIRED.exists():
+        raise ValueError("trial already expired")
     # Allow a retry after only one copy was synced. All other bytes must match.
     pending = []
     for label, gpt in (("backup", backup), ("primary", primary)):
@@ -178,32 +233,41 @@ def inspect_or_mark(fd, slots, args):
             gpt.set_attr(index, updated)
     if primary.entries != backup.entries:
         raise ValueError("GPT copies differ outside the active slot success and retry bits")
-    if args.print_active:
-        print(suffix)
-        return
     if not pending:
         log(f"{name} is already successful (retry={RETRY_MAX})")
-        return
     for label, gpt in pending:
         log(f"{label} GPT: set {name} attr=0x{gpt.attr(index):016x}")
         if args.mark_successful:
             gpt.write()
+    if args.mark_successful:
+        for first, other in ((1, last_lba), (last_lba, 1)):
+            if Gpt(fd, first, other).entries != primary.entries:
+                raise ValueError("GPT readback mismatch after confirmation")
+        if trial is not None:
+            TRIAL.unlink()
 
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--mark-successful", action="store_true", help="Write success and retry bits for the active slot")
+    mode.add_argument(
+        "--mark-successful", action="store_true", help="Write success and retry bits for the active slot"
+    )
     mode.add_argument("--dry-run", action="store_true", help="Verify GPT and print the planned change")
     mode.add_argument("--print-active", action="store_true", help="Print the confirmed running slot suffix")
+    mode.add_argument("--check-source", action="store_true", help="Require a confirmed upgrade source")
+    mode.add_argument(
+        "--expire-trial", action="store_true", help="Reboot an unconfirmed candidate without writing GPT"
+    )
     mode.add_argument("--status", action="store_true", help="Print both boot slot attributes")
     return parser.parse_args(argv)
 
 
 def main():
     args = parse_args(sys.argv[1:])
-    with open("/run/alioth-gpt.lock", "a") if args.mark_successful else nullcontext() as lock:
-        if args.mark_successful:
+    serialize = args.mark_successful or args.expire_trial
+    with open("/run/alioth-gpt.lock", "a") if serialize else nullcontext() as lock:
+        if serialize:
             fcntl.flock(lock, fcntl.LOCK_EX)
         device, slots = boot_disk()
         with device.open("r+b" if args.mark_successful else "rb", buffering=0) as disk:
@@ -213,6 +277,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         log(exc)
         sys.exit(1)

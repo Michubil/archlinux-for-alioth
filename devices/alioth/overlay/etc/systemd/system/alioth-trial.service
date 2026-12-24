@@ -1,0 +1,10 @@
+[Unit]
+Description=Return an unconfirmed Alioth boot to ABL
+ConditionPathExists=/etc/alioth-trial
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/alioth/alioth-mark-slot-successful --expire-trial

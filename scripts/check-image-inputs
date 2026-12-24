@@ -103,6 +103,10 @@ def check_slot_confirmation(device: str, files: FilePlan) -> None:
         for number, line in enumerate(lines, 1):
             if line.lstrip().startswith(("#", ";")):
                 continue
+            if target == Path(f"etc/systemd/system/{device}-trial.service") and line == (
+                f"ExecStart=/usr/lib/{device}/{marker} --expire-trial"
+            ):
+                continue
             if "--mark-successful" in line or unqualified.search(line):
                 raise ValueError(
                     f"{source}:{number}: slot confirmation is manual. "
@@ -166,7 +170,7 @@ def check_server(device_dir: Path, files: FilePlan, usb_mac: str, usb_address: s
 
 
 def check_fstab(fstab: Path, device: str) -> None:
-    subvolumes = {"/": "@", "/home": "@home", "/var/log": "@var-log", "/.snapshots": "@snapshots"}
+    subvolumes = {"/": "@", "/home": "@home", "/srv": "@srv", "/var/log": "@var-log", "/.snapshots": "@snapshots"}
     mounts = set()
     for number, line in enumerate(fstab.read_text(encoding="utf-8").splitlines(), 1):
         fields = line.partition("#")[0].split()

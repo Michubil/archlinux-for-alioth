@@ -90,10 +90,13 @@ img=$stage/archlinux-$device-btrfs.img
 mnt=$stage/root
 top_mnt=$stage/top
 loop=""
+declare -A subvol=([home]=@home [srv]=@srv [var/log]=@var-log [.snapshots]=@snapshots)
+shared=("${!subvol[@]}")
+mounts=("${shared[@]/#/"$mnt/"}")
 
 cleanup() {
     set +e
-    for p in "$mnt/dev/pts" "$mnt/dev" "$mnt/proc" "$mnt/sys" "$mnt/run" "$mnt/var/log" "$mnt/home" "$mnt/.snapshots" "$mnt" "$top_mnt"; do
+    for p in "$mnt/dev/pts" "$mnt/dev" "$mnt/proc" "$mnt/sys" "$mnt/run" "${mounts[@]}" "$mnt" "$top_mnt"; do
         mountpoint -q "$p" 2>/dev/null && umount "$p"
     done
     [[ -n $loop ]] && losetup -d "$loop" 2>/dev/null
@@ -111,16 +114,16 @@ mkfs.btrfs -q -s "$ROOTFS_SECTOR_SIZE" -L "arch-$device" \
 loop=$(losetup --find --show --sector-size "$ROOTFS_SECTOR_SIZE" "$img")
 mount -t btrfs "$loop" "$top_mnt"
 btrfs subvolume create "$top_mnt/@" >/dev/null
-btrfs subvolume create "$top_mnt/@home" >/dev/null
-btrfs subvolume create "$top_mnt/@var-log" >/dev/null
-btrfs subvolume create "$top_mnt/@snapshots" >/dev/null
+for dir in "${shared[@]}"; do
+    btrfs subvolume create "$top_mnt/${subvol[$dir]}" >/dev/null
+done
 umount "$top_mnt"
 
 mount -t btrfs -o subvol=@,compress=zstd:1,noatime "$loop" "$mnt"
-mkdir -p "$mnt/home" "$mnt/var/log" "$mnt/.snapshots"
-mount -t btrfs -o subvol=@home,compress=zstd:1,noatime "$loop" "$mnt/home"
-mount -t btrfs -o subvol=@var-log,compress=zstd:1,noatime "$loop" "$mnt/var/log"
-mount -t btrfs -o subvol=@snapshots,compress=zstd:1,noatime "$loop" "$mnt/.snapshots"
+for dir in "${shared[@]}"; do
+    mkdir -p "$mnt/$dir"
+    mount -t btrfs -o "subvol=${subvol[$dir]},compress=zstd:1,noatime" "$loop" "$mnt/$dir"
+done
 
 printf 'Extracting Arch Linux ARM into %s...\n' "$mnt"
 bsdtar -xpf "$tarball" -C "$mnt"
@@ -178,7 +181,7 @@ systemctl --root="$mnt" --no-reload enable systemd-networkd.service systemd-reso
 systemctl --root="$mnt" --no-reload disable systemd-networkd-wait-online.service
 
 sync
-umount "$mnt/.snapshots" "$mnt/var/log" "$mnt/home" "$mnt"
+umount "${mounts[@]}" "$mnt"
 losetup -d "$loop"
 loop=""
 rmdir "$mnt" "$top_mnt"
