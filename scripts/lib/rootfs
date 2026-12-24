@@ -19,5 +19,5 @@ stage_rootfs_files() {
        $USB_NCM_HOST_MAC != "$USB_NCM_DEV_MAC" ]] || die "Invalid USB gadget settings"
     python3.14 "$project/scripts/check-image-inputs" "$device_dir" "$BOOT_WLAN_MANIFEST" "$BOOT_WLAN_TARGET" \
         "$ROOTFS_ACCELERATOR_MANIFEST" --wlan-source "$BOOT_WLAN_SOURCE" \
-        --usb-address "$USB_NCM_ADDRESS" --stage-root "$root" "${firmware_args[@]}"
+        --usb "$USB_NCM_DEV_MAC" "$USB_NCM_ADDRESS" --stage-root "$root" "${firmware_args[@]}"
 }

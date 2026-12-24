@@ -1,5 +1,6 @@
 [Match]
-Name=debug0
+Driver=g_ether
+MACAddress=02:4b:34:30:00:02
 
 [Link]
 RequiredForOnline=no

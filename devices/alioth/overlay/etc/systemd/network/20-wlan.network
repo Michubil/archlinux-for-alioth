@@ -1,5 +1,6 @@
 [Match]
-Name=wlan0
+Driver=ath11k_pci
+WLANInterfaceType=station
 
 [Network]
 DHCP=yes

@@ -123,12 +123,17 @@ def check_sqe(path: Path) -> None:
         )
 
 
-def check_server(device_dir: Path, files: FilePlan, usb_address: str) -> None:
+def check_server(device_dir: Path, files: FilePlan, usb_mac: str, usb_address: str) -> None:
     board = device_dir / "overlay"
     fstab = Path("etc/fstab")
     iwd = Path("etc/iwd/main.conf")
-    usb_network = Path("etc/systemd/network/30-usb-debug.network")
-    for target in (fstab, iwd, usb_network):
+    network = Path("etc/systemd/network")
+    usb_network = network / "30-usb-debug.network"
+    matches = {
+        network / "20-wlan.network": {"Driver": "ath11k_pci", "WLANInterfaceType": "station"},
+        usb_network: {"Driver": "g_ether", "MACAddress": usb_mac},
+    }
+    for target in (fstab, iwd, *matches):
         if target not in files or files[target][0] != board / target:
             raise ValueError(f"/{target}: put the board configuration in {board / target}")
 
@@ -142,12 +147,13 @@ def check_server(device_dir: Path, files: FilePlan, usb_address: str) -> None:
         config.read_string(path.read_text(encoding="utf-8"), source=str(path))
         if not config.sections():
             raise ValueError(f"{path}: missing configuration sections")
+        for key, value in matches.get(target, {}).items():
+            if config.get("Match", key, fallback=None) != value:
+                raise ValueError(f"{path}: set [Match] {key}={value}")
         if target == iwd:
             if config.get("DriverQuirks", "DefaultInterface", fallback=None) != "ath11k_pci":
                 raise ValueError(f"{path}: set DefaultInterface=ath11k_pci in [DriverQuirks] to preserve wlan0")
         elif target == usb_network:
-            if config.get("Match", "Name", fallback=None) != "debug0":
-                raise ValueError(f"{path}: set [Match] Name=debug0")
             if config.get("Network", "Address", fallback=None) != usb_address:
                 raise ValueError(f"{path}: set [Network] Address={usb_address}")
             if config.getboolean("Link", "RequiredForOnline", fallback=None) is not False:
@@ -191,14 +197,14 @@ if __name__ == "__main__":
     parser.add_argument("wlan_target")
     parser.add_argument("accelerator_manifest", nargs="?")
     parser.add_argument("--wlan-source", required=True)
-    parser.add_argument("--usb-address")
+    parser.add_argument("--usb", nargs=2, metavar=("DEVICE_MAC", "ADDRESS"))
     parser.add_argument("--stage-root", type=Path)
     parser.add_argument("--stage-firmware", type=Path)
     args = parser.parse_args()
     if args.stage_root:
-        if not args.accelerator_manifest or not args.usb_address:
-            parser.error("rootfs staging requires the accelerator manifest and USB address")
-    elif not args.stage_firmware or args.accelerator_manifest or args.usb_address:
+        if not args.accelerator_manifest or not args.usb or not all(args.usb):
+            parser.error("rootfs staging requires the accelerator manifest, USB device MAC and address")
+    elif not args.stage_firmware or args.accelerator_manifest or args.usb:
         parser.error("boot staging requires --stage-firmware and only the WLAN manifest")
     try:
         paths = (args.wlan_manifest, args.wlan_source, args.wlan_target, args.accelerator_manifest)
@@ -208,7 +214,7 @@ if __name__ == "__main__":
         if args.stage_root:
             files = rootfs_files(args.device_dir)
             check_slot_confirmation(args.device_dir.name, files)
-            check_server(args.device_dir, files, args.usb_address)
+            check_server(args.device_dir, files, *args.usb)
             install_files(files, args.stage_root)
         if args.stage_firmware:
             install_files(firmware, args.stage_firmware)
