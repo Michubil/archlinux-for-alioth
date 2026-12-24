@@ -34,7 +34,7 @@ def firmware_files(args: argparse.Namespace) -> FilePlan:
     reference = args.device_dir.parent.parent / "sources/reference"
     regdb = Path(os.environ.get("REGDB_DIR") or "/usr/lib/firmware")
     files = {Path(name): (regdb / name, "0644") for name in ("regulatory.db", "regulatory.db.p7s")}
-    wlan = reference / "firmware/stock" / (args.wlan_source or "")
+    wlan = reference / "firmware/stock" / args.wlan_source
     target = Path(args.wlan_target)
     add_manifest(files, args.device_dir / args.wlan_manifest, wlan, target)
     if target / "board.bin" not in files:
@@ -110,7 +110,20 @@ def check_slot_confirmation(device: str, files: FilePlan) -> None:
                 )
 
 
-def check_server(device_dir: Path, files: FilePlan, usb_address: str | None) -> None:
+def check_sqe(path: Path) -> None:
+    # adreno_fw_create_bo() skips the first word. A650 checks the next word's low 12 bits.
+    with path.open("rb") as firmware:
+        header = firmware.read(8)
+    if len(header) != 8:
+        raise ValueError(f"{path}: incomplete A650 SQE header")
+    version = int.from_bytes(header[4:], "little") & 0xFFF
+    if version < 0x095:
+        raise ValueError(
+            f"{path}: A650 SQE 0x{version:03x} is older than 0x095, use linux-firmware/qcom/a650_sqe.fw"
+        )
+
+
+def check_server(device_dir: Path, files: FilePlan, usb_address: str) -> None:
     board = device_dir / "overlay"
     fstab = Path("etc/fstab")
     iwd = Path("etc/iwd/main.conf")
@@ -124,15 +137,18 @@ def check_server(device_dir: Path, files: FilePlan, usb_address: str | None) -> 
         if target != iwd and not any(target.match(pattern) for pattern in ini_patterns):
             continue
         # systemd allows repeated sections and keys.
-        config = configparser.ConfigParser(strict=False, interpolation=None, delimiters=("=",))
+        config = configparser.ConfigParser(strict=target == iwd, interpolation=None, delimiters=("=",))
         config.optionxform = str
         config.read_string(path.read_text(encoding="utf-8"), source=str(path))
         if not config.sections():
             raise ValueError(f"{path}: missing configuration sections")
-        if target == usb_network:
+        if target == iwd:
+            if config.get("DriverQuirks", "DefaultInterface", fallback=None) != "ath11k_pci":
+                raise ValueError(f"{path}: set DefaultInterface=ath11k_pci in [DriverQuirks] to preserve wlan0")
+        elif target == usb_network:
             if config.get("Match", "Name", fallback=None) != "debug0":
                 raise ValueError(f"{path}: set [Match] Name=debug0")
-            if usb_address is not None and config.get("Network", "Address", fallback=None) != usb_address:
+            if config.get("Network", "Address", fallback=None) != usb_address:
                 raise ValueError(f"{path}: set [Network] Address={usb_address}")
             if config.getboolean("Link", "RequiredForOnline", fallback=None) is not False:
                 raise ValueError(f"{path}: set [Link] RequiredForOnline=no for offline boot")
@@ -174,28 +190,30 @@ if __name__ == "__main__":
     parser.add_argument("wlan_manifest")
     parser.add_argument("wlan_target")
     parser.add_argument("accelerator_manifest", nargs="?")
-    parser.add_argument("--wlan-source")
+    parser.add_argument("--wlan-source", required=True)
     parser.add_argument("--usb-address")
     parser.add_argument("--stage-root", type=Path)
     parser.add_argument("--stage-firmware", type=Path)
     args = parser.parse_args()
-    if args.stage_firmware and not args.wlan_source:
-        parser.error("--stage-firmware requires --wlan-source")
-    if not args.accelerator_manifest and (args.stage_root or not args.stage_firmware):
-        parser.error("rootfs checks require the accelerator manifest")
+    if args.stage_root:
+        if not args.accelerator_manifest or not args.usb_address:
+            parser.error("rootfs staging requires the accelerator manifest and USB address")
+    elif not args.stage_firmware or args.accelerator_manifest or args.usb_address:
+        parser.error("boot staging requires --stage-firmware and only the WLAN manifest")
     try:
         paths = (args.wlan_manifest, args.wlan_source, args.wlan_target, args.accelerator_manifest)
         if not all(relative_path(path) for path in paths if path is not None):
             raise ValueError("Firmware paths must be relative")
         firmware = firmware_files(args)
-        if args.accelerator_manifest:
+        if args.stage_root:
             files = rootfs_files(args.device_dir)
             check_slot_confirmation(args.device_dir.name, files)
             check_server(args.device_dir, files, args.usb_address)
-            if args.stage_root:
-                install_files(files, args.stage_root)
+            install_files(files, args.stage_root)
         if args.stage_firmware:
             install_files(firmware, args.stage_firmware)
+            if args.stage_root:
+                check_sqe(args.stage_firmware / "qcom/a650_sqe.fw")
     except subprocess.CalledProcessError as error:
         sys.exit(error.returncode)
     except (OSError, ValueError, configparser.Error) as error:

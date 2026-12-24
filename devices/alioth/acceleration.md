@@ -13,7 +13,7 @@ Production loads MSM as a module. The [modprobe configuration](overlay/etc/modpr
 
 ## Firmware staging
 
-The [K11A manifest](firmware/k11a-acceleration.files) maps paths under `sources/reference/` to `/usr/lib/firmware/`. SQE and GMU come from the [upstream checkout](research/sources.md). The [board checker](check-rootfs.py) reads the installed SQE header because the stock revision failed the first GPU query. The signed ZAP, Venus, ADSP and CDSP images come from the [stock extracts](research/vendor.md#firmware-provenance).
+The [K11A manifest](firmware/k11a-acceleration.files) maps paths under `sources/reference/` to `/usr/lib/firmware/`. SQE and GMU come from the [upstream checkout](research/sources.md). The [image installer](../../scripts/check-image-inputs) reads the installed SQE header because the stock revision failed the first GPU query. The signed ZAP, Venus, ADSP and CDSP images come from the [stock extracts](research/vendor.md#firmware-provenance).
 
 ## 4K HEVC, HDR and DMA-BUF
 

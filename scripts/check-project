@@ -58,7 +58,7 @@ for file in scripts/* "$device_dir"/tools/* initramfs/*/*; do
     shell_files+=("$file")
 done
 
-python_files+=(scripts/tests "$device_dir/check-rootfs.py")
+python_files+=(scripts/tests)
 ruff check --isolated --no-cache --target-version py314 \
     --select E4,E7,E9,F,I,B,UP,PLE,RET,RUF "${python_files[@]}"
 
