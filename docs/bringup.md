@@ -22,7 +22,7 @@ Use an Ed25519 identity in a persistent private directory outside the project. F
 
 Find `boot.img`, the kernel payload, DTB, initramfs, build log and package list in `out/alioth/<tag>/bringup/boot-image/`. The initramfs relies on built-in drivers and includes the K11A WLAN firmware and signed regulatory database.
 
-BusyBox PID 1 mounts virtual and RAM filesystems. Inspect the enumerated UFS partitions with `cat /proc/partitions` from the RAM shell. The packer copies the [board USB settings](../devices/alioth/overlay/etc/default/alioth-usb-ncm) into `/etc/usb-debug.conf`. The gadget waits for `a600000.usb` and binds composite USB NCM (`192.168.77.2/30`, key-only Dropbear SSH) and ACM (`/dev/ttyACM0`, direct root shell). ACM starts independently while the NCM script waits for the first carrier event and a stable carrier-up count.
+BusyBox PID 1 mounts virtual and RAM filesystems. Inspect the enumerated UFS partitions with `cat /proc/partitions` from the RAM shell. The packer copies the [board USB settings](../devices/alioth/overlay/etc/default/alioth-usb-ncm) into `/etc/default/alioth-usb-ncm`. Both profiles use the [same ConfigFS helper](../devices/alioth/tools/alioth-usb-ncm). The gadget waits for `a600000.usb` and binds composite USB NCM (`192.168.77.2/30`, key-only Dropbear SSH) and ACM (`/dev/ttyACM0`, direct root shell). ACM starts independently while the NCM script waits for the first carrier event and a stable carrier-up count.
 
 ## Deploying to inactive slot B
 

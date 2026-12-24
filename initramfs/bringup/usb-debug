@@ -4,41 +4,19 @@ exec 2>/dev/kmsg
 
 # Installed by scripts/build-boot-image from the board USB settings.
 # shellcheck source=/dev/null
-. /etc/usb-debug.conf
+. /etc/default/alioth-usb-ncm
 
 log() {
     printf '<%s>bringup-usb: %s\n' "$1" "$2" > /dev/kmsg
-}
-
-clear_gadget() {
-    if [ -d "$gadget" ]; then
-        if [ -n "$(cat "$gadget/UDC")" ]; then
-            printf '\n' > "$gadget/UDC"
-        fi
-        rm -f "$gadget/configs/c.1/ncm.usb0" "$gadget/configs/c.1/acm.usb0"
-        for path in configs/c.1/strings/0x409 configs/c.1 functions/ncm.usb0 \
-            functions/acm.usb0 strings/0x409; do
-            if [ -d "$gadget/$path" ]; then
-                rmdir "$gadget/$path"
-            fi
-        done
-        rmdir "$gadget"
-    fi
 }
 
 failed() {
     status=$?
     set +e
     log 3 "$step failed (status $status)"
-    if [ ! -e /run/usb-gadget-ready ]; then
-        clear_gadget
-    fi
     sleep 3
 }
 
-gadget=/sys/kernel/config/usb_gadget/bringup
-ncm=$gadget/functions/ncm.usb0
-acm=$gadget/functions/acm.usb0
 step='waiting for ConfigFS and the UDC'
 trap failed EXIT
 
@@ -54,33 +32,13 @@ if [ ! -e /run/usb-gadget-ready ]; then
         fi
     done
 
-    step='creating the composite gadget'
-    clear_gadget
-    mkdir "$gadget"
-    # Linux Foundation multifunction gadget IDs, as used by g_multi.
-    printf '0x1d6b\n' > "$gadget/idVendor"
-    printf '0x0104\n' > "$gadget/idProduct"
-    printf '0xef\n' > "$gadget/bDeviceClass"
-    printf '0x02\n' > "$gadget/bDeviceSubClass"
-    printf '0x01\n' > "$gadget/bDeviceProtocol"
-    mkdir "$gadget/strings/0x409" "$gadget/configs/c.1"
-    printf 'Linux\n' > "$gadget/strings/0x409/manufacturer"
-    printf '%s bring-up\n' "$USB_PRODUCT" > "$gadget/strings/0x409/product"
-    mkdir "$ncm" "$acm"
-    printf '%s\n' "$USB_NCM_HOST_MAC" > "$ncm/host_addr"
-    printf '%s\n' "$USB_NCM_DEV_MAC" > "$ncm/dev_addr"
-    printf 'debug%%d\n' > "$ncm/ifname"
-    printf '1\n' > "$acm/console"
-    ln -s "$ncm" "$gadget/configs/c.1/ncm.usb0"
-    ln -s "$acm" "$gadget/configs/c.1/acm.usb0"
-
-    step="binding $USB_UDC"
-    printf '%s\n' "$USB_UDC" > "$gadget/UDC"
+    step="binding the composite gadget to $USB_UDC"
+    /sbin/alioth-usb-ncm bringup
     : > /run/usb-gadget-ready
     log 6 "gadget bound to $USB_UDC"
 fi
 
-iface=$(cat "$ncm/ifname")
+iface=$(cat /sys/kernel/config/usb_gadget/bringup/functions/ncm.usb0/ifname)
 # Linux cdc_ncm briefly selects the data interface and resets it during
 # negotiation. Keep TX idle until the host has finished switching settings.
 step='waiting for the NCM data interface'

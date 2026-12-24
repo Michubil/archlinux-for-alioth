@@ -1,74 +1,75 @@
-#!/usr/bin/env bash
-# usb-gadget.target starts the service when the UDC appears.
-set -euo pipefail
-
+#!/bin/sh
+# Both images use ConfigFS NCM. Only the RAM image requests a serial console.
+set -eu
 # shellcheck source=/dev/null
-source /etc/default/alioth-usb-ncm
+. /etc/default/alioth-usb-ncm
 
-GADGET=/sys/kernel/config/usb_gadget/alioth-ncm
-NCM=$GADGET/functions/ncm.usb0
-SERIAL=${USB_SERIAL:-alioth-ncm}
-
-log() { printf 'alioth-usb-ncm: %s\n' "$*" >&2; }
+case ${1:-} in
+    start|stop) gadget=/sys/kernel/config/usb_gadget/alioth-ncm ;;
+    bringup) gadget=/sys/kernel/config/usb_gadget/bringup ;;
+    *) printf 'Usage: %s {start|stop|bringup}\n' "${0##*/}" >&2; exit 2 ;;
+esac
+config=$gadget/configs/c.1
+ncm=$gadget/functions/ncm.usb0
+acm=$gadget/functions/acm.usb0
 
 teardown() {
-    if [[ -d $GADGET ]]; then
-        if [[ -f $GADGET/UDC && -n $(cat "$GADGET/UDC") ]]; then
-            printf '\n' > "$GADGET/UDC" || true
+    [ -d "$gadget" ] || return 0
+    if [ -n "$(cat "$gadget/UDC")" ]; then
+        printf '\n' > "$gadget/UDC"
+    fi
+    rm -f "$config/ncm.usb0" "$config/acm.usb0"
+    for path in "$config/strings/0x409" "$config" "$ncm" "$acm" "$gadget/strings/0x409" "$gadget"; do
+        if [ -d "$path" ]; then
+            rmdir "$path"
         fi
-        rm -f "$GADGET/configs/c.1/ncm.usb0"
-        for d in configs/c.1/strings/0x409 configs/c.1 functions/ncm.usb0 strings/0x409; do
-            [[ -d $GADGET/$d ]] && rmdir "$GADGET/$d" || true
-        done
-        rmdir "$GADGET" || true
-    fi
+    done
 }
 
-start_gadget() {
-    if [[ -f $GADGET/UDC && $(cat "$GADGET/UDC") == "$USB_UDC" ]]; then
-        log "already bound to $USB_UDC"
-        return 0
-    fi
-
+bind_gadget() {
     teardown
+    mkdir -p "$gadget/strings/0x409" "$config" "$ncm"
+    printf '0x1d6b\n' > "$gadget/idVendor"
+    printf '0x0104\n' > "$gadget/idProduct"
+    printf '0xef\n' > "$gadget/bDeviceClass"
+    printf '0x02\n' > "$gadget/bDeviceSubClass"
+    printf '0x01\n' > "$gadget/bDeviceProtocol"
+    printf 'Linux\n' > "$gadget/strings/0x409/manufacturer"
+    printf '%s\n' "$USB_NCM_HOST_MAC" > "$ncm/host_addr"
+    printf '%s\n' "$USB_NCM_DEV_MAC" > "$ncm/dev_addr"
+    printf 'debug%%d\n' > "$ncm/ifname"
+    ln -s "$ncm" "$config/ncm.usb0"
 
-    mkdir -p "$GADGET/strings/0x409" "$GADGET/configs/c.1/strings/0x409" "$NCM"
-    printf '0x1d6b\n' > "$GADGET/idVendor"
-    printf '0x0104\n' > "$GADGET/idProduct"
-    printf '0xef\n' > "$GADGET/bDeviceClass"
-    printf '0x02\n' > "$GADGET/bDeviceSubClass"
-    printf '0x01\n' > "$GADGET/bDeviceProtocol"
-    printf 'Linux\n' > "$GADGET/strings/0x409/manufacturer"
-    printf '%s\n' "$USB_PRODUCT" > "$GADGET/strings/0x409/product"
-    printf '%s\n' "$SERIAL" > "$GADGET/strings/0x409/serialnumber"
-    printf 'ncm\n' > "$GADGET/configs/c.1/strings/0x409/configuration"
-
-    printf '%s\n' "$USB_NCM_HOST_MAC" > "$NCM/host_addr"
-    printf '%s\n' "$USB_NCM_DEV_MAC" > "$NCM/dev_addr"
-    printf 'debug%%d\n' > "$NCM/ifname"
-    ln -s "$NCM" "$GADGET/configs/c.1/ncm.usb0"
-
-    printf '%s\n' "$USB_UDC" > "$GADGET/UDC"
-    log "bound NCM gadget to $USB_UDC (host=$USB_NCM_HOST_MAC dev=$USB_NCM_DEV_MAC)"
-}
-
-set_irq_affinity() {
-    # DWC3 requests its IRQ at gadget bind. Use the performance cluster on Alioth.
-    local handlers=(/proc/irq/[0-9]*/dwc3)
-    if (( ${#handlers[@]} != 1 )) || [[ ! -d ${handlers[0]} ]]; then
-        log "cannot identify a unique DWC3 IRQ, keeping default affinity"
-        return 0
+    if [ "$1" = bringup ]; then
+        printf '%s bring-up\n' "$USB_PRODUCT" > "$gadget/strings/0x409/product"
+        mkdir "$acm"
+        printf '1\n' > "$acm/console"
+        ln -s "$acm" "$config/acm.usb0"
+    else
+        printf '%s\n' "$USB_PRODUCT" > "$gadget/strings/0x409/product"
+        printf '%s\n' "${USB_SERIAL:-alioth-ncm}" > "$gadget/strings/0x409/serialnumber"
+        mkdir "$config/strings/0x409"
+        printf 'ncm\n' > "$config/strings/0x409/configuration"
     fi
-
-    printf '4-6\n' > "${handlers[0]%/*}/smp_affinity_list" ||
-        log "could not set DWC3 IRQ affinity"
+    printf '%s\n' "$USB_UDC" > "$gadget/UDC"
 }
 
-case "${1:-}" in
-    start)
-        start_gadget
-        set_irq_affinity
-        ;;
-    stop) teardown ;;
-    *) printf 'Usage: %s {start|stop}\n' "${0##*/}" >&2; exit 2 ;;
-esac
+if [ "$1" = stop ]; then
+    teardown
+elif [ "$1" = bringup ]; then
+    trap teardown EXIT
+    bind_gadget bringup
+    trap - EXIT
+else
+    if [ ! -f "$gadget/UDC" ] || [ "$(cat "$gadget/UDC")" != "$USB_UDC" ]; then
+        bind_gadget start
+    fi
+    # DWC3 requests its IRQ at bind. Keep the default if the IRQ is ambiguous.
+    set -- /proc/irq/[0-9]*/dwc3
+    if [ "$#" -eq 1 ] && [ -d "$1" ]; then
+        printf '4-6\n' > "${1%/*}/smp_affinity_list" ||
+            echo 'Could not set DWC3 IRQ affinity' >&2
+    else
+        echo 'Cannot identify a unique DWC3 IRQ' >&2
+    fi
+fi
