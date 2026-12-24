@@ -7,7 +7,7 @@ Both profiles build the [Alioth DTS](dts/sm8250-xiaomi-alioth.dts) and [board pa
 | Area | Board configuration and observations |
 | --- | --- |
 | Boot and memory | ABL uses the board and SoC IDs to select the tree, then supplies live RAM banks and fixups. The framebuffer exposes one 1080×2400 frame from the stock 35 MiB splash region. A separate Ramoops reservation holds restart diagnostics. [Target capture](research/target-unit.md) · [Community sources](research/sources.md#community-ports) |
-| CPU and interconnects | Adds Snapdragon 870 `cpu7_opp22` (3.1872 GHz) and overrides `&cpu0`–`&cpu7` interconnect votes with `QCOM_ICC_TAG_ACTIVE_ONLY`. |
+| CPU and interconnects | Adds the Snapdragon 870 prime-core OPP (3.1872 GHz) and inherits all eight CPU interconnect paths and vote tags from SM8250. |
 | TLMM | The target hung during `sm8250-pinctrl` probe with the reservation property missing. Setting `gpio-reserved-ranges = <28 4>, <40 4>` on `&tlmm` resolved the hang. [Boot record](research/target-unit.md#first-mainline-bring-up-slot-b-737-alioth-bringup) |
 | UFS | PM8150 L17/L6/S4 (with `regulator-allow-set-load` and LPM/HPM modes) supply the controller and L5/L9 supply the QMP PHY. Upstream `ufshcd-qcom` probes `WDC SDINFDK4-128G` and all six LUNs (`sda`–`sdf`) without vendor private timing. |
 | USB | DWC3 runs as a high-speed USB 2.0 peripheral with sink-only PM8150B Type-C. [RAM bring-up](../../docs/bringup.md) exposes NCM and ACM. The [installed system](../../docs/production.md#first-boot-and-services) provides NCM independently of Wi-Fi. |
