@@ -4,7 +4,7 @@ exec 2>/dev/kmsg
 
 # Installed by scripts/build-boot-image from the board USB settings.
 # shellcheck source=/dev/null
-. /etc/default/alioth-usb-ncm
+. /etc/usb-debug.conf
 
 log() {
     printf '<%s>bringup-usb: %s\n' "$1" "$2" > /dev/kmsg
@@ -33,7 +33,7 @@ if [ ! -e /run/usb-gadget-ready ]; then
     done
 
     step="binding the composite gadget to $USB_UDC"
-    /sbin/alioth-usb-ncm bringup
+    /sbin/usb-ncm bringup
     : > /run/usb-gadget-ready
     log 6 "gadget bound to $USB_UDC"
 fi

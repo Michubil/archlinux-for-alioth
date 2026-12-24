@@ -22,7 +22,8 @@ install_profile() {
     install -d "$root"/{lib,usr/lib,run,tmp,etc/dropbear}
     install -d -m 0700 "$root/root"
     install -m 0755 "$tools/usr/sbin/dropbear" "$root/sbin/dropbear"
-    install -m 0755 "$device_dir/tools/$device-wlan-mac" "$device_dir/tools/$device-usb-ncm" "$root/sbin/"
+    install -m 0755 "$device_dir/tools/$device-wlan-mac" "$root/sbin/"
+    install -m 0755 "$device_dir/tools/$device-usb-ncm" "$root/sbin/usb-ncm"
     install -m 0755 "$runtime/"{bringup-init,ram-setup,usb-debug,usb-console} "$root/sbin/"
     install -m 0644 "$runtime/inittab" "$root/etc/inittab"
     ln -s sbin/bringup-init "$root/init"
@@ -42,6 +43,7 @@ install_profile() {
     (umask 077; printf 'root:!:0:0:99999:7:::\n' > "$root/etc/shadow")
     install_ssh_public_key "$root" "$public_key"
     install -Dm0644 "$device_dir/$BOOT_USB_CONFIG" "$root/etc/default/$device-usb-ncm"
+    ln -s "default/$device-usb-ncm" "$root/etc/usb-debug.conf"
     cp "$tools/packages.txt" "$stage/userspace-packages.txt"
 }
 

@@ -15,13 +15,13 @@ acm=$gadget/functions/acm.usb0
 
 teardown() {
     [ -d "$gadget" ] || return 0
-    if [ -n "$(cat "$gadget/UDC")" ]; then
-        printf '\n' > "$gadget/UDC"
+    if [ -f "$gadget/UDC" ] && [ -n "$(cat "$gadget/UDC" 2>/dev/null || true)" ]; then
+        printf '\n' > "$gadget/UDC" || true
     fi
-    rm -f "$config/ncm.usb0" "$config/acm.usb0"
+    rm -f "$config/ncm.usb0" "$config/acm.usb0" || true
     for path in "$config/strings/0x409" "$config" "$ncm" "$acm" "$gadget/strings/0x409" "$gadget"; do
         if [ -d "$path" ]; then
-            rmdir "$path"
+            rmdir "$path" || true
         fi
     done
 }

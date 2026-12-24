@@ -16,12 +16,14 @@ case ${1:-} in
     save)
         # timesyncd creates this volatile marker only after a successful sync.
         [[ -e /run/systemd/timesync/synchronized ]] || exit 0
+        mkdir -p -- "${state%/*}"
         tmp=$(mktemp "${state}.XXXXXX")
         trap 'rm -f -- "$tmp"' EXIT
         printf '%s %s\n' "$counter" "$now" > "$tmp"
         mv -fT -- "$tmp" "$state"
         ;;
     restore)
+        [[ -r $state ]] || exit 0
         read -r previous utc < "$state" || exit 0
         [[ $previous =~ ^(0|[1-9][0-9]{0,9})$ && $utc =~ ^[1-9][0-9]{9}$ ]] || exit 0
         elapsed=$((counter - previous))
