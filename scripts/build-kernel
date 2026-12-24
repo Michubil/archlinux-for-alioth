@@ -178,6 +178,8 @@ build_and_record() (
     local state=$output/kernel-build.state
     state_stage=$(mktemp -d "$output/.kernel-build.XXXXXX")
     trap 'rm -rf -- "$state_stage"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
 
     # Configuration and shell functions are already loaded when we queue.
     kernel_inputs_state > "$state_stage/inputs"

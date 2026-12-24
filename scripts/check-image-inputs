@@ -148,7 +148,8 @@ def check_server(device_dir: Path, files: FilePlan, usb_mac: str, usb_address: s
         if not config.sections():
             raise ValueError(f"{path}: missing configuration sections")
         for key, value in matches.get(target, {}).items():
-            if config.get("Match", key, fallback=None) != value:
+            actual = config.get("Match", key, fallback=None)
+            if actual is None or (actual.lower() != value.lower() if key == "MACAddress" else actual != value):
                 raise ValueError(f"{path}: set [Match] {key}={value}")
         if target == iwd:
             if config.get("DriverQuirks", "DefaultInterface", fallback=None) != "ath11k_pci":
@@ -215,11 +216,14 @@ if __name__ == "__main__":
             files = rootfs_files(args.device_dir)
             check_slot_confirmation(args.device_dir.name, files)
             check_server(args.device_dir, files, *args.usb)
+            if args.stage_firmware:
+                sqe = firmware.get(Path("qcom/a650_sqe.fw"))
+                if sqe is None:
+                    raise ValueError(f"{args.accelerator_manifest}: missing qcom/a650_sqe.fw")
+                check_sqe(sqe[0])
             install_files(files, args.stage_root)
         if args.stage_firmware:
             install_files(firmware, args.stage_firmware)
-            if args.stage_root:
-                check_sqe(args.stage_firmware / "qcom/a650_sqe.fw")
     except subprocess.CalledProcessError as error:
         sys.exit(error.returncode)
     except (OSError, ValueError, configparser.Error) as error:

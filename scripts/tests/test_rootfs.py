@@ -120,6 +120,32 @@ class RootfsTest(unittest.TestCase):
         result = self.stage()
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_networkd_matches_station_driver_and_usb_identity(self) -> None:
+        wlan = self.board / "overlay/etc/systemd/network/20-wlan.network"
+        wlan_original = wlan.read_text(encoding="utf-8")
+        for setting in ("Driver=ath11k_pci", "WLANInterfaceType=station"):
+            with self.subTest(file="20-wlan.network", setting=setting):
+                wlan.write_text(wlan_original.replace(setting, ""), encoding="utf-8")
+                result = self.stage()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(setting, result.stderr)
+        wlan.write_text(wlan_original, encoding="utf-8")
+
+        usb = self.board / "overlay/etc/systemd/network/30-usb-debug.network"
+        usb_original = usb.read_text(encoding="utf-8")
+        for setting in ("Driver=g_ether", "MACAddress=02:4b:34:30:00:02"):
+            with self.subTest(file="30-usb-debug.network", setting=setting):
+                usb.write_text(usb_original.replace(setting, ""), encoding="utf-8")
+                result = self.stage()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(setting, result.stderr)
+        usb.write_text(
+            usb_original.replace("MACAddress=02:4b:34:30:00:02", "MACAddress=02:4B:34:30:00:02"),
+            encoding="utf-8",
+        )
+        result = self.stage()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_usb_debug_can_start_without_carrier(self) -> None:
         network = self.board / "overlay/etc/systemd/network/30-usb-debug.network"
         original = network.read_text(encoding="utf-8")
@@ -221,12 +247,14 @@ class RootfsTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("0x093", result.stderr)
         self.assertIn("0x095", result.stderr)
+        self.assertFalse((self.root / "usr/lib/firmware/qcom/a650_sqe.fw").exists())
 
     def test_require_installed_sqe(self) -> None:
         self.accelerators.write_text("linux-firmware/qcom/a650_sqe.fw qcom/wrong.fw\n", encoding="utf-8")
         result = self.stage()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("a650_sqe.fw", result.stderr)
+        self.assertFalse((self.root / "usr/lib/firmware/qcom/wrong.fw").exists())
 
     def test_firstboot_cannot_confirm_the_slot(self) -> None:
         caller = self.board / "tools/alioth-firstboot"
