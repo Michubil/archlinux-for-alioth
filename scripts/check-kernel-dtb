@@ -1,6 +1,7 @@
-#!/usr/bin/env python3.14
+#!/usr/bin/env python3
 import argparse
 import json
+import struct
 import subprocess
 import sys
 import tomllib
@@ -10,20 +11,14 @@ from pathlib import Path
 import libfdt
 
 
-def read_cells(values):
-    result = 0
-    for cell in values:
-        result = (result << 32) | cell
-    return result
-
-
 def reservations(tree):
     parent = tree.path_offset("/reserved-memory")
-    address_cells, = tree.getprop(parent, "#address-cells").as_uint32_list()
-    size_cells, = tree.getprop(parent, "#size-cells").as_uint32_list()
-    width = address_cells + size_cells
+    address_cells = tree.getprop(parent, "#address-cells").as_uint32()
+    size_cells = tree.getprop(parent, "#size-cells").as_uint32()
     if not address_cells or not size_cells:
         raise ValueError("invalid reserved-memory cell counts")
+    # Each reg entry contains two big-endian integers in 32-bit cells.
+    entry = struct.Struct(f">{4 * address_cells}s{4 * size_cells}s")
 
     quiet = (libfdt.NOTFOUND,)
     node = tree.first_subnode(parent, quiet=quiet)
@@ -32,19 +27,18 @@ def reservations(tree):
         reg = tree.getprop(node, "reg", quiet=quiet)
         if not isinstance(reg, int) and (isinstance(status, int) or status.as_str() in {"ok", "okay"}):
             name = tree.get_name(node)
-            values = reg.as_uint32_list()
-            if not values or len(values) % width:
+            if not reg or len(reg) % entry.size:
                 raise ValueError(f"invalid reg on reserved-memory node {name}")
-            for i in range(0, len(values), width):
-                start = read_cells(values[i:i + address_cells])
-                size = read_cells(values[i + address_cells:i + width])
+            for address, length in entry.iter_unpack(reg):
+                start = int.from_bytes(address, "big")
+                size = int.from_bytes(length, "big")
                 if size:
                     yield start, start + size, name
         node = tree.next_subnode(node, quiet=quiet)
 
 
 def check_properties(tree, requirements):
-    with open(requirements, "rb") as stream:
+    with requirements.open("rb") as stream:
         nodes = tomllib.load(stream)
     if not nodes:
         raise ValueError(f"empty DTB requirements: {requirements}")
@@ -82,21 +76,24 @@ def check_properties(tree, requirements):
 
 
 def check(dtb, schema, compatible, required_schemas, requirements):
-    schemas = json.loads(Path(schema).read_text(encoding="utf-8"))
+    with schema.open(encoding="utf-8") as stream:
+        schemas = json.load(stream)
     if not isinstance(schemas, dict):
         raise ValueError("invalid processed schema database")
     missing = [schema_id for schema_id in required_schemas if schema_id not in schemas]
     if missing:
         raise ValueError(f"missing required schemas: {', '.join(missing)}")
 
-    result = subprocess.run(["dt-validate", "-m", "-s", schema, dtb], check=False,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    result = subprocess.run(
+        ["dt-validate", "-m", "-s", schema, dtb],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False,
+    )
     if result.returncode or result.stdout.strip():
         if result.stdout.strip():
             print(result.stdout.rstrip(), file=sys.stderr)
         raise ValueError(f"device-tree schema validation failed (validator exit {result.returncode})")
 
-    tree = libfdt.Fdt(Path(dtb).read_bytes())
+    tree = libfdt.Fdt(dtb.read_bytes())
     model = tree.getprop(0, "compatible").as_stringlist()
     if model != compatible:
         raise ValueError(f"expected compatible {compatible}, found {model}")
@@ -113,13 +110,13 @@ def check(dtb, schema, compatible, required_schemas, requirements):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("dtb")
-    parser.add_argument("schema")
+    parser.add_argument("dtb", type=Path)
+    parser.add_argument("schema", type=Path)
     parser.add_argument("compatible", nargs="+")
     parser.add_argument("--require-schema", nargs="+", required=True)
-    parser.add_argument("--requirements", help="TOML table of required DTB properties by node path")
+    parser.add_argument("--requirements", type=Path, help="TOML table of required DTB properties by node path")
     args = parser.parse_args()
     try:
         check(args.dtb, args.schema, args.compatible, args.require_schema, args.requirements)
-    except (OSError, ValueError, libfdt.FdtException) as error:
+    except (OSError, ValueError, struct.error, libfdt.FdtException) as error:
         sys.exit(f"{args.dtb}: {error}")

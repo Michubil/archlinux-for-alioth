@@ -3,45 +3,40 @@
 # Requires root privileges (sudo) for loop mount, btrfs subvolumes, and root ownership.
 #
 # Usage:
-#   sudo scripts/build-rootfs DEVICE --ssh-key PUBKEY [--wifi-psk FILE]
+#   sudo scripts/build-rootfs --ssh-key PUBKEY [--wifi-psk FILE]
 #       [--tarball PATH] [--size-mib 4096] [--hostname NAME]
 set -euo pipefail
 export LC_ALL=C
 
-project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
-# shellcheck source=scripts/lib/image-inputs
-source "$project/scripts/lib/image-inputs"
-# shellcheck source=scripts/lib/rootfs
-source "$project/scripts/lib/rootfs"
+script=$(realpath -e -- "${BASH_SOURCE[0]}")
+project=${script%/*/*}
+# shellcheck source=scripts/lib/alioth
+source "$project/scripts/lib/alioth"
 
 usage() {
-    die "Usage: ${0##*/} DEVICE --ssh-key PUBKEY [--wifi-psk FILE] [--tarball PATH] [--size-mib N] [--hostname NAME]"
+    die "Usage: ${0##*/} --ssh-key PUBKEY [--wifi-psk FILE] [--tarball PATH] [--size-mib N] [--hostname NAME]"
 }
-
-[[ $# -ge 1 && $1 =~ ^[a-z0-9][a-z0-9-]*$ ]] || usage
-device=$1
-shift
 
 ssh_key_file=""
 wifi_psk=""
 tarball=""
 size_mib=4096
-hostname="arch-$device"
+hostname=arch-alioth
 
-while [[ $# -gt 0 ]]; do
+while (( $# )); do
+    (( $# >= 2 )) || usage
     case "$1" in
         --ssh-key)
-            [[ -z $ssh_key_file && -n ${2:-} ]] || usage
+            [[ -z $ssh_key_file && -n $2 ]] || usage
             ssh_key_file=$2
-            shift
             ;;
-        --wifi-psk) wifi_psk=${2:-}; shift ;;
-        --tarball) tarball=${2:-}; shift ;;
-        --size-mib) size_mib=${2:-}; shift ;;
-        --hostname) hostname=${2:-}; shift ;;
+        --wifi-psk) wifi_psk=$2 ;;
+        --tarball) tarball=$2 ;;
+        --size-mib) size_mib=$2 ;;
+        --hostname) hostname=$2 ;;
         *) usage ;;
     esac
-    shift
+    shift 2
 done
 
 [[ -n $ssh_key_file ]] || usage
@@ -49,7 +44,7 @@ public_key=$(read_ssh_public_key "$ssh_key_file")
 [[ $EUID -eq 0 ]] || die 'Run as root (e.g. via sudo) to create Btrfs subvolumes and preserve ownership'
 [[ $size_mib =~ ^[1-9][0-9]*$ && $size_mib -ge 2048 ]] || die '--size-mib must be an integer >= 2048'
 
-for tool in bsdtar mkfs.btrfs btrfs losetup mount umount truncate curl md5sum flock systemctl chroot python3.14; do
+for tool in bsdtar mkfs.btrfs btrfs losetup mount umount truncate curl md5sum flock systemctl chroot python3; do
     command -v "$tool" >/dev/null || die "Required host tool missing: $tool"
 done
 
@@ -60,8 +55,7 @@ if [[ -n $wifi_psk ]]; then
     [[ -f $wifi_psk ]] || die "Missing iwd PSK profile: $wifi_psk"
 fi
 
-prepare_image_build "$device" production
-load_rootfs_config
+prepare_image_build
 
 alarm_cache=$project/out/toolchain/archlinuxarm
 alarm_mirror=${ALARM_MIRROR_URL:-https://fl.us.mirror.archlinuxarm.org/os}
@@ -84,9 +78,9 @@ fi
 
 rootfs_dir=$output/rootfs
 mkdir -p "$rootfs_dir"
-final_img=$rootfs_dir/archlinux-$device-btrfs.img
+final_img=$rootfs_dir/archlinux-alioth-btrfs.img
 stage=$(mktemp -d "$rootfs_dir/.rootfs.XXXXXX")
-img=$stage/archlinux-$device-btrfs.img
+img=$stage/archlinux-alioth-btrfs.img
 mnt=$stage/root
 top_mnt=$stage/top
 loop=""
@@ -109,7 +103,7 @@ trap cleanup EXIT
 mkdir "$mnt" "$top_mnt"
 # The published image can contain a Wi-Fi PSK and other host credentials.
 (umask 077 && truncate -s "${size_mib}M" "$img")
-mkfs.btrfs -q -s "$ROOTFS_SECTOR_SIZE" -L "arch-$device" \
+mkfs.btrfs -q -s "$ROOTFS_SECTOR_SIZE" -L arch-alioth \
     --data single --metadata dup --features no-holes,free-space-tree,block-group-tree "$img"
 loop=$(losetup --find --show --sector-size "$ROOTFS_SECTOR_SIZE" "$img")
 mount -t btrfs "$loop" "$top_mnt"
@@ -161,10 +155,10 @@ CHROOT
 umount "$mnt/run" "$mnt/sys" "$mnt/proc" "$mnt/dev/pts" "$mnt/dev"
 ln -sfnT ../run/systemd/resolve/stub-resolv.conf "$mnt/etc/resolv.conf"
 
-# Install production kernel modules and board-selected firmware.
+# Install kernel modules and board-selected firmware.
 install -d "$mnt/usr/lib/modules/$kernel_release"
 cp -a "$output/modules/lib/modules/$kernel_release/." "$mnt/usr/lib/modules/$kernel_release/"
-stage_rootfs_files "$mnt" production
+stage_rootfs_files "$mnt" image
 
 printf '%s\n' "$hostname" > "$mnt/etc/hostname"
 
@@ -185,7 +179,6 @@ umount "${mounts[@]}" "$mnt"
 losetup -d "$loop"
 loop=""
 rmdir "$mnt" "$top_mnt"
-check_kernel_build
 mv -fT -- "$img" "$final_img"
 rmdir "$stage"
 trap - EXIT

@@ -2,23 +2,17 @@
 # Run from the repository root. No kernel checkout or firmware blobs are needed.
 set -euo pipefail
 
-die() { printf '%s\n' "$*" >&2; exit 1; }
-
-[[ $# == 1 && $1 =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "Usage: ${0##*/} DEVICE"
 project=$PWD
+# shellcheck source=scripts/lib/alioth
+source "$project/scripts/lib/alioth"
+
+[[ $# == 0 ]] || die "Usage: ${0##*/}"
 export PATH="$PATH:$project/out/toolchain/checks/bin"
-device_dir=devices/$1
-source scripts/lib/kernel-build-state
-source scripts/lib/boot-args
-source scripts/lib/rootfs
 
-load_kernel_config
-load_rootfs_config
-boot_cmdline bringup >/dev/null
-boot_cmdline production >/dev/null
+load_config
+boot_cmdline "" >/dev/null
 
-for input in initramfs/devices.list initramfs/bringup/{inittab,bringup-init,ram-setup,usb-debug,usb-console} \
-    initramfs/production/init; do
+for input in initramfs/devices.list initramfs/init; do
     [[ -s $input ]] || die "Missing initramfs input: $input"
 done
 unit_root=$(mktemp -d)
@@ -42,14 +36,14 @@ done
 
 python_files=()
 shell_files=()
-for file in scripts/* "$device_dir"/tools/* initramfs/*/*; do
+for file in scripts/* tools/* initramfs/init; do
     [[ -f $file ]] || continue
-    [[ $file == */inittab ]] && continue
     [[ $file != scripts/* || -x $file ]] || die "Missing executable bit: $file"
-    case $(head -n1 "$file") in
+    IFS= read -r interpreter < "$file" || die "Cannot read interpreter in $file"
+    case $interpreter in
         '#!/usr/bin/env bash'|'#!/bin/bash') bash -n "$file" ;;
         '#!/bin/sh') sh -n "$file" ;;
-        '#!/usr/bin/env python3.14'|'#!/usr/bin/env python3')
+        '#!/usr/bin/env python3')
             python_files+=("$file")
             continue
             ;;
@@ -63,10 +57,10 @@ ruff check --isolated --no-cache --target-version py314 \
     --select E4,E7,E9,F,I,B,UP,PLE,RET,RUF "${python_files[@]}"
 
 # Analyze sourced libraries with the variables supplied by each entry point.
-for file in scripts/lib/* "$device_dir"/*.conf; do
+for file in scripts/lib/* alioth.conf; do
     bash -n "$file"
 done
-shellcheck -x -a -P "$device_dir" --severity=info "${shell_files[@]}"
+shellcheck -x -a -P "$project" --severity=info "${shell_files[@]}"
 
 units=("$unit_root"/etc/systemd/system/*.{service,timer})
 install -Dm644 -t "$unit_root/usr/lib/systemd/system" /usr/lib/systemd/system/*.target
@@ -74,4 +68,4 @@ systemctl --root="$unit_root" --no-reload --quiet enable "${ROOTFS_SERVICES[@]}"
 systemd-analyze verify --root="$unit_root" --man=no --generators=no --recursive-errors=no \
     "${units[@]##*/}"
 
-python3.14 -B -m unittest discover -s scripts/tests
+python3 -B -m unittest discover -s scripts/tests

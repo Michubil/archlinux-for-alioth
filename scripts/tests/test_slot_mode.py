@@ -4,7 +4,7 @@ from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
 
-tool = Path(__file__).resolve().parents[2] / "devices/alioth/tools/alioth-mark-slot-successful"
+tool = Path(__file__).resolve().parents[2] / "tools/alioth-mark-slot-successful"
 parse_args = runpy.run_path(str(tool))["parse_args"]
 
 

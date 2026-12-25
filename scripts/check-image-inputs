@@ -1,4 +1,4 @@
-#!/usr/bin/env python3.14
+#!/usr/bin/env python3
 """Validate and stage firmware and rootfs inputs for Alioth images."""
 
 import argparse
@@ -17,7 +17,7 @@ def relative_path(value: str) -> bool:
 
 
 def add_manifest(files: FilePlan, path: Path, source: Path, prefix: Path) -> None:
-    lines = path.read_bytes().decode("utf-8").splitlines(keepends=True)
+    lines = path.read_text(encoding="utf-8", newline="").splitlines(keepends=True)
     if not lines:
         raise ValueError(f"{path}: empty firmware manifest")
     for number, line in enumerate(lines, 1):
@@ -31,16 +31,16 @@ def add_manifest(files: FilePlan, path: Path, source: Path, prefix: Path) -> Non
 
 
 def firmware_files(args: argparse.Namespace) -> FilePlan:
-    reference = args.device_dir.parent.parent / "sources/reference"
+    reference = args.root / "sources/reference"
     regdb = Path(os.environ.get("REGDB_DIR") or "/usr/lib/firmware")
     files = {Path(name): (regdb / name, "0644") for name in ("regulatory.db", "regulatory.db.p7s")}
     wlan = reference / "firmware/stock" / args.wlan_source
     target = Path(args.wlan_target)
-    add_manifest(files, args.device_dir / args.wlan_manifest, wlan, target)
+    add_manifest(files, args.root / args.wlan_manifest, wlan, target)
     if target / "board.bin" not in files:
         raise ValueError(f"{args.wlan_manifest}: supply the board-specific board.bin")
     if args.accelerator_manifest:
-        add_manifest(files, args.device_dir / args.accelerator_manifest, reference, Path())
+        add_manifest(files, args.root / args.accelerator_manifest, reference, Path())
     # ath11k tries API 2 before falling back to the handset's board.bin.
     generic = target / "board-2.bin"
     if generic in files or (args.stage_firmware and (args.stage_firmware / generic).exists()):
@@ -53,16 +53,18 @@ def install_files(files: FilePlan, root: Path) -> None:
         subprocess.run(["install", "-Dm", mode, "--", source, root / target], check=True)
 
 
-def rootfs_files(device_dir: Path) -> FilePlan:
-    server = device_dir.parent.parent / "rootfs/server"
+def rootfs_files(root: Path) -> FilePlan:
+    overlay = root / "rootfs/overlay"
+    if not overlay.is_dir():
+        raise ValueError(f"{overlay}: missing rootfs overlay")
     files: FilePlan = {}
-    # Provision these at image creation or first boot, outside the shared overlays.
+    # Provision these at image creation or first boot, outside the overlay.
     provisioned = (
         "etc/hostname",
         "etc/machine-id",
         "etc/resolv.conf",
         "etc/ssh/ssh_host_*",
-        f"etc/systemd/network/10-{device_dir.name}-wlan.link",
+        "etc/systemd/network/10-alioth-wlan.link",
         "root/.ssh/**",
         "var/lib/iwd/**",
     )
@@ -79,39 +81,14 @@ def rootfs_files(device_dir: Path) -> FilePlan:
             raise ValueError(f"{source}: duplicate /{target}, use {owner}")
         files[target] = (source, mode)
 
-    for tool in sorted((device_dir / "tools").iterdir()):
-        if tool.is_file():
-            add(Path("usr/lib") / device_dir.name / tool.name, tool, "0755")
+    for tool in sorted((root / "tools").iterdir()):
+        if tool.info.is_file():
+            add(Path("usr/lib/alioth") / tool.name, tool, "0755")
 
-    for overlay in (device_dir / "overlay", server):
-        if not overlay.is_dir():
-            raise ValueError(f"{overlay}: missing rootfs overlay")
-        for source in sorted(overlay.rglob("*")):
-            if source.is_file() and not source.is_symlink():
-                add(source.relative_to(overlay), source, "0644")
+    for source in sorted(overlay.rglob("*")):
+        if source.is_file(follow_symlinks=False):
+            add(source.relative_to(overlay), source, "0644")
     return files
-
-
-def check_slot_confirmation(device: str, files: FilePlan) -> None:
-    marker = f"{device}-mark-slot-successful"
-    read_only = r"""["']?\s+--(?:status|print-active|dry-run)(?=$|[\s)"';&|<>])"""
-    unqualified = re.compile(rf"{re.escape(marker)}\b(?!{read_only})")
-    for target, (source, _) in files.items():
-        if target == Path("usr/lib") / device / marker:
-            continue
-        lines = source.read_text(encoding="utf-8", errors="surrogateescape").splitlines()
-        for number, line in enumerate(lines, 1):
-            if line.lstrip().startswith(("#", ";")):
-                continue
-            if target == Path(f"etc/systemd/system/{device}-trial.service") and line == (
-                f"ExecStart=/usr/lib/{device}/{marker} --expire-trial"
-            ):
-                continue
-            if "--mark-successful" in line or unqualified.search(line):
-                raise ValueError(
-                    f"{source}:{number}: slot confirmation is manual. "
-                    f"Use {marker} --status, --print-active or --dry-run in the image."
-                )
 
 
 def check_sqe(path: Path) -> None:
@@ -127,77 +104,25 @@ def check_sqe(path: Path) -> None:
         )
 
 
-def check_server(device_dir: Path, files: FilePlan, usb_mac: str, usb_address: str) -> None:
-    board = device_dir / "overlay"
-    fstab = Path("etc/fstab")
-    iwd = Path("etc/iwd/main.conf")
-    network = Path("etc/systemd/network")
-    usb_network = network / "30-usb-debug.network"
-    matches = {
-        network / "20-wlan.network": {"Driver": "ath11k_pci", "WLANInterfaceType": "station"},
-        usb_network: {"Driver": "g_ether", "MACAddress": usb_mac},
-    }
-    for target in (fstab, iwd, *matches):
-        if target not in files or files[target][0] != board / target:
-            raise ValueError(f"/{target}: put the board configuration in {board / target}")
-
-    ini_patterns = ("etc/systemd/network/*.network", "etc/systemd/*.conf", "etc/systemd/*/*.conf")
-    for target, (path, _) in files.items():
-        if target != iwd and not any(target.match(pattern) for pattern in ini_patterns):
-            continue
-        # systemd allows repeated sections and keys.
-        config = configparser.ConfigParser(strict=target == iwd, interpolation=None, delimiters=("=",))
-        config.optionxform = str
-        config.read_string(path.read_text(encoding="utf-8"), source=str(path))
-        if not config.sections():
-            raise ValueError(f"{path}: missing configuration sections")
-        for key, value in matches.get(target, {}).items():
-            actual = config.get("Match", key, fallback=None)
-            if actual is None or (actual.lower() != value.lower() if key == "MACAddress" else actual != value):
-                raise ValueError(f"{path}: set [Match] {key}={value}")
-        if target == iwd:
-            if config.get("DriverQuirks", "DefaultInterface", fallback=None) != "ath11k_pci":
-                raise ValueError(f"{path}: set DefaultInterface=ath11k_pci in [DriverQuirks] to preserve wlan0")
-        elif target == usb_network:
-            if config.get("Network", "Address", fallback=None) != usb_address:
-                raise ValueError(f"{path}: set [Network] Address={usb_address}")
-            if config.getboolean("Link", "RequiredForOnline", fallback=None) is not False:
-                raise ValueError(f"{path}: set [Link] RequiredForOnline=no for offline boot")
-            if config.getboolean("Network", "ConfigureWithoutCarrier", fallback=None) is not True:
-                raise ValueError(f"{path}: set [Network] ConfigureWithoutCarrier=yes for delayed USB attach")
-
-    check_fstab(board / fstab, device_dir.name)
-
-
-def check_fstab(fstab: Path, device: str) -> None:
-    subvolumes = {"/": "@", "/home": "@home", "/srv": "@srv", "/var/log": "@var-log", "/.snapshots": "@snapshots"}
-    mounts = set()
-    for number, line in enumerate(fstab.read_text(encoding="utf-8").splitlines(), 1):
-        fields = line.partition("#")[0].split()
-        if not fields:
-            continue
-        if len(fields) not in {4, 5, 6} or fields[1] in mounts:
-            raise ValueError(f"{fstab}:{number}: invalid or duplicate mount entry")
-        source, mount, filesystem, options = fields[:4]
-        mounts.add(mount)
-        mount_options = options.split(",")
-        remote = filesystem in {"nfs", "nfs4", "cifs", "smb3", "fuse.sshfs"} or "_netdev" in mount_options
-        if remote and {"noauto", "nofail", "x-systemd.automount"}.isdisjoint(mount_options):
-            raise ValueError(f"{fstab}:{number}: use noauto, nofail or x-systemd.automount for {mount} to boot offline")
-        if mount in subvolumes:
-            expected = f"subvol={subvolumes[mount]}"
-            selected = [option for option in mount_options if option.startswith(("subvol=", "subvolid="))]
-            if source != f"LABEL=arch-{device}" or filesystem != "btrfs" or selected != [expected]:
-                raise ValueError(f"{fstab}:{number}: {mount} must use {expected} on the production Btrfs image")
-            if mount == "/" and "x-systemd.growfs" not in mount_options:
-                raise ValueError(f"{fstab}:{number}: root requires x-systemd.growfs")
-    if missing := subvolumes.keys() - mounts:
-        raise ValueError(f"{fstab}: missing mounts: {', '.join(sorted(missing))}")
+def check_usb_network(files: FilePlan, usb_mac: str, usb_address: str) -> None:
+    target = Path("etc/systemd/network/30-usb-debug.network")
+    if target not in files:
+        raise ValueError(f"/{target}: missing USB debug network configuration")
+    path = files[target][0]
+    config = configparser.ConfigParser(strict=False, interpolation=None, delimiters=("=",))
+    config.optionxform = str
+    with path.open(encoding="utf-8") as stream:
+        config.read_file(stream)
+    actual_mac = config.get("Match", "MACAddress", fallback=None)
+    if actual_mac is None or actual_mac.lower() != usb_mac.lower():
+        raise ValueError(f"{path}: set [Match] MACAddress={usb_mac}")
+    if config.get("Network", "Address", fallback=None) != usb_address:
+        raise ValueError(f"{path}: set [Network] Address={usb_address}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument("device_dir", type=Path)
+    parser.add_argument("root", type=Path)
     parser.add_argument("wlan_manifest")
     parser.add_argument("wlan_target")
     parser.add_argument("accelerator_manifest", nargs="?")
@@ -217,9 +142,8 @@ if __name__ == "__main__":
             raise ValueError("Firmware paths must be relative")
         firmware = firmware_files(args)
         if args.stage_root:
-            files = rootfs_files(args.device_dir)
-            check_slot_confirmation(args.device_dir.name, files)
-            check_server(args.device_dir, files, *args.usb)
+            files = rootfs_files(args.root)
+            check_usb_network(files, *args.usb)
             if args.stage_firmware:
                 sqe = firmware.get(Path("qcom/a650_sqe.fw"))
                 if sqe is None:

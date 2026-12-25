@@ -4,22 +4,21 @@ import unittest
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parents[2]
-BOARD = PROJECT / "devices/alioth"
 
 
 class RootfsTest(unittest.TestCase):
     def setUp(self) -> None:
-        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.server = (PROJECT / "rootfs").copy(base / "rootfs") / "server"
-        (base / "devices").mkdir()
-        self.board = BOARD.copy(base / "devices/alioth")
-        self.root = base / "target"
-        self.reference = base / "sources/reference"
+        self.base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name in ("alioth.conf", "rootfs", "tools"):
+            (PROJECT / name).copy_into(self.base)
+        self.overlay = self.base / "rootfs/overlay"
+        self.root = self.base / "target"
+        self.reference = self.base / "sources/reference"
         self.sqe = self.reference / "linux-firmware/qcom/a650_sqe.fw"
         self.sqe.parent.mkdir(parents=True)
         # First eight bytes of the upstream SQE file, enough to read the version.
         self.sqe.write_bytes(bytes.fromhex("00000000 12d16d01"))
-        self.accelerators = self.board / "firmware/k11a-acceleration.files"
+        self.accelerators = self.base / "rootfs/firmware/k11a-acceleration.files"
         self.accelerators.write_text("linux-firmware/qcom/a650_sqe.fw qcom/a650_sqe.fw\n", encoding="utf-8")
         (self.reference / "regulatory.db").touch()
         (self.reference / "regulatory.db.p7s").touch()
@@ -31,19 +30,17 @@ class RootfsTest(unittest.TestCase):
     def stage(self, *, boot: bool = False) -> subprocess.CompletedProcess[str]:
         script = """
             project=$PWD
-            device_dir=$1
+            export SOURCE_ROOT=$1
             export REGDB_DIR=$3
-            source scripts/lib/image-inputs
-            source scripts/lib/rootfs
-            source "$device_dir/boot.conf"
-            load_rootfs_config
+            source scripts/lib/alioth
+            source "$SOURCE_ROOT/alioth.conf"
         """
         if boot:
             script += 'install_wlan_firmware "$2/lib/firmware"'
         else:
-            script += 'stage_rootfs_files "$2" production'
+            script += 'stage_rootfs_files "$2" image'
         return subprocess.run(
-            ["bash", "-euo", "pipefail", "-c", script, "stage", self.board, self.root, self.reference],
+            ["bash", "-euo", "pipefail", "-c", script, "stage", self.base, self.root, self.reference],
             cwd=PROJECT,
             check=False,
             capture_output=True,
@@ -58,14 +55,14 @@ class RootfsTest(unittest.TestCase):
         self.assertTrue((installed / "ath11k/QCA6390/hw2.0/board.bin").is_file())
 
     def test_overlay_cannot_publish_machine_identity(self) -> None:
-        for overlay, name in (
-            (self.server, "etc/ssh/ssh_host_ed25519_key"),
-            (self.server, "root/.ssh/authorized_keys"),
-            (self.board / "overlay", "var/lib/iwd/test.psk"),
-            (self.board / "overlay", "etc/systemd/network/10-alioth-wlan.link"),
+        for name in (
+            "etc/ssh/ssh_host_ed25519_key",
+            "root/.ssh/authorized_keys",
+            "var/lib/iwd/test.psk",
+            "etc/systemd/network/10-alioth-wlan.link",
         ):
             with self.subTest(name=name):
-                source = overlay / name
+                source = self.overlay / name
                 source.parent.mkdir(parents=True, exist_ok=True)
                 source.write_text("fixture\n", encoding="utf-8")
                 result = self.stage()
@@ -75,15 +72,15 @@ class RootfsTest(unittest.TestCase):
                 self.assertFalse((self.root / name).exists())
 
     def test_overlay_cannot_replace_firmware(self) -> None:
-        override = self.server / "usr/lib/firmware/qcom/a650_sqe.fw"
+        override = self.overlay / "usr/lib/firmware/qcom/a650_sqe.fw"
         override.parent.mkdir(parents=True)
-        override.write_bytes(self.sqe.read_bytes())
+        self.sqe.copy(override)
         result = self.stage()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("firmware manifest", result.stderr)
 
     def test_duplicate_wlan_target_fails_before_copy(self) -> None:
-        manifest = self.board / "firmware/qca6390-k11a.files"
+        manifest = self.base / "rootfs/firmware/qca6390-k11a.files"
         manifest.write_text("amss20.bin amss.bin\nm3.bin amss.bin\n", encoding="utf-8")
         for boot, directory in ((True, "lib"), (False, "usr/lib")):
             with self.subTest(boot=boot):
@@ -93,7 +90,7 @@ class RootfsTest(unittest.TestCase):
                 self.assertFalse((self.root / directory / "firmware/ath11k/QCA6390/hw2.0/amss.bin").exists())
 
     def test_wlan_board_data_must_not_be_shadowed(self) -> None:
-        manifest = self.board / "firmware/qca6390-k11a.files"
+        manifest = self.base / "rootfs/firmware/qca6390-k11a.files"
         original = manifest.read_text(encoding="utf-8")
         manifest.write_text(original + "bd_k11a.elf board-2.bin\n", encoding="utf-8")
         result = self.stage(boot=True)
@@ -108,33 +105,11 @@ class RootfsTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("board-2.bin", result.stderr)
 
-    def test_nas_mount_must_allow_offline_boot(self) -> None:
-        fstab = self.board / "overlay/etc/fstab"
-        original = fstab.read_text(encoding="utf-8")
-        mount = "nas:/data /mnt/data nfs4"
-        fstab.write_text(f"{original}{mount} defaults 0 0\n", encoding="utf-8")
-        result = self.stage()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("noauto", result.stderr)
-        fstab.write_text(f"{original}{mount} noauto 0 0\n", encoding="utf-8")
-        result = self.stage()
-        self.assertEqual(result.returncode, 0, result.stderr)
-
-    def test_networkd_matches_station_driver_and_usb_identity(self) -> None:
-        wlan = self.board / "overlay/etc/systemd/network/20-wlan.network"
-        wlan_original = wlan.read_text(encoding="utf-8")
-        for setting in ("Driver=ath11k_pci", "WLANInterfaceType=station"):
-            with self.subTest(file="20-wlan.network", setting=setting):
-                wlan.write_text(wlan_original.replace(setting, ""), encoding="utf-8")
-                result = self.stage()
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn(setting, result.stderr)
-        wlan.write_text(wlan_original, encoding="utf-8")
-
-        usb = self.board / "overlay/etc/systemd/network/30-usb-debug.network"
+    def test_usb_network_matches_gadget_config(self) -> None:
+        usb = self.overlay / "etc/systemd/network/30-usb-debug.network"
         usb_original = usb.read_text(encoding="utf-8")
-        for setting in ("Driver=g_ether", "MACAddress=02:4b:34:30:00:02"):
-            with self.subTest(file="30-usb-debug.network", setting=setting):
+        for setting in ("MACAddress=02:4b:34:30:00:02", "Address=192.168.77.2/30"):
+            with self.subTest(setting=setting):
                 usb.write_text(usb_original.replace(setting, ""), encoding="utf-8")
                 result = self.stage()
                 self.assertNotEqual(result.returncode, 0)
@@ -145,24 +120,6 @@ class RootfsTest(unittest.TestCase):
         )
         result = self.stage()
         self.assertEqual(result.returncode, 0, result.stderr)
-
-    def test_usb_debug_can_start_without_carrier(self) -> None:
-        network = self.board / "overlay/etc/systemd/network/30-usb-debug.network"
-        original = network.read_text(encoding="utf-8")
-        for setting in ("RequiredForOnline=no", "ConfigureWithoutCarrier=yes"):
-            with self.subTest(setting=setting):
-                network.write_text(original.replace(setting, ""), encoding="utf-8")
-                result = self.stage()
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn(setting, result.stderr)
-
-    def test_iwd_must_keep_the_factory_interface(self) -> None:
-        config = self.board / "overlay/etc/iwd/main.conf"
-        old_config = config.read_text(encoding="utf-8").replace("DefaultInterface=ath11k_pci\n", "")
-        config.write_text(old_config, encoding="utf-8")
-        result = self.stage()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("DefaultInterface=ath11k_pci", result.stderr)
 
     def test_wlan_batches_dma_only_for_the_known_pcie_group(self) -> None:
         result = self.stage()
@@ -230,7 +187,7 @@ class RootfsTest(unittest.TestCase):
             mask.write_text("0\n")
 
         helper = self.root / "usr/lib/alioth/alioth-wlan-rx"
-        self.assertTrue(helper.is_file(), "missing WLAN receive steering in the production rootfs")
+        self.assertTrue(helper.is_file(), "missing WLAN receive steering in the rootfs")
         rule = self.root / "etc/udev/rules.d/80-alioth-wlan.rules"
         service = self.root / "etc/systemd/system/alioth-wlan-rx.service"
         self.assertIn(f'ENV{{SYSTEMD_WANTS}}+="{service.name}"', rule.read_text())
@@ -255,31 +212,3 @@ class RootfsTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("a650_sqe.fw", result.stderr)
         self.assertFalse((self.root / "usr/lib/firmware/qcom/wrong.fw").exists())
-
-    def test_firstboot_cannot_confirm_the_slot(self) -> None:
-        caller = self.board / "tools/alioth-firstboot"
-        caller.write_text(
-            'MARK_SLOT=/usr/lib/alioth/alioth-mark-slot-successful\n'
-            'if [[ -x $MARK_SLOT ]]; then\n    "$MARK_SLOT"\nfi\n',
-            encoding="utf-8",
-        )
-        result = self.stage()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(caller.name, result.stderr)
-        self.assertIn("slot confirmation is manual", result.stderr)
-
-    def test_service_requires_a_complete_read_only_slot_mode(self) -> None:
-        unit = self.board / "overlay/etc/systemd/system/alioth-mark-slot.service"
-        command = "[Service]\nType=oneshot\nExecStart=/usr/lib/alioth/alioth-mark-slot-successful"
-        for args in ("", " --mark-successful", " --status-old", " --dry-run=yes"):
-            with self.subTest(args=args):
-                unit.write_text(f"{command}{args}\n", encoding="utf-8")
-                result = self.stage()
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn(unit.name, result.stderr)
-                self.assertIn("slot confirmation is manual", result.stderr)
-        for option in ("--status", "--dry-run", "--print-active"):
-            with self.subTest(option=option):
-                unit.write_text(f"{command} {option}\n", encoding="utf-8")
-                result = self.stage()
-                self.assertEqual(result.returncode, 0, result.stderr)

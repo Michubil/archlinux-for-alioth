@@ -2,50 +2,159 @@
 set -euo pipefail
 export LC_ALL=C
 
-project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
-# shellcheck source=scripts/lib/image-inputs
-source "$project/scripts/lib/image-inputs"
-# shellcheck source=scripts/lib/boot-image
-source "$project/scripts/lib/boot-image"
+script=$(realpath -e -- "${BASH_SOURCE[0]}")
+project=${script%/*/*}
+# shellcheck source=scripts/lib/alioth
+source "$project/scripts/lib/alioth"
 
-[[ $# == 2 && $1 =~ ^[a-z0-9][a-z0-9-]*$ ]] ||
-    die "Usage: ${0##*/} DEVICE SSH_PUBLIC_KEY"
-public_key=$(read_ssh_public_key "$2")
-[[ $public_key == 'ssh-ed25519 '* ]] || die 'Bring-up requires an Ed25519 public key'
+[[ $# == 0 || ( $# == 2 && $1 == --slot && $2 =~ ^[ab]$ ) ]] ||
+    die "Usage: ${0##*/} [--slot a|b]"
 
-install_profile() {
+install_busybox() {
     local root=$1 tools=$2
-    local runtime=$project/initramfs/bringup
-    local name library
-
-    readelf -h "$tools/usr/sbin/dropbear" | grep -E 'Machine:[[:space:]]+AArch64$'
-    install -d "$root"/{lib,usr/lib,run,tmp,etc/dropbear}
-    install -d -m 0700 "$root/root"
-    install -m 0755 "$tools/usr/sbin/dropbear" "$root/sbin/dropbear"
-    install -m 0755 "$device_dir/tools/$device-wlan-mac" "$root/sbin/"
-    install -m 0755 "$device_dir/tools/$device-usb-ncm" "$root/sbin/usb-ncm"
-    install -m 0755 "$runtime/"{bringup-init,ram-setup,usb-debug,usb-console} "$root/sbin/"
-    install -m 0644 "$runtime/inittab" "$root/etc/inittab"
-    ln -s sbin/bringup-init "$root/init"
-    for name in sh mount umount mkdir rmdir mktemp ln rm cat uname sleep dmesg ls ip sync \
-        getty ps blkid blockdev modprobe lsmod reboot poweroff readlink grep sed stty; do
-        ln -s busybox "$root/bin/$name"
-    done
-
-    for library in lib/ld-musl-aarch64.so.1 \
-        usr/lib/libutmps.so.0.1 usr/lib/libskarnet.so.2.16 usr/lib/libz.so.1; do
-        install -m 0755 "$tools/$library" "$root/$library"
-    done
-    ln -s ld-musl-aarch64.so.1 "$root/lib/libc.musl-aarch64.so.1"
-    printf 'root:x:0:0:root:/root:/bin/sh\n' > "$root/etc/passwd"
-    printf 'root:x:0:\n' > "$root/etc/group"
-    printf '/bin/sh\n' > "$root/etc/shells"
-    (umask 077; printf 'root:!:0:0:99999:7:::\n' > "$root/etc/shadow")
-    install_ssh_public_key "$root" "$public_key"
-    install -Dm0644 "$device_dir/$BOOT_USB_CONFIG" "$root/etc/default/$device-usb-ncm"
-    ln -s "default/$device-usb-ncm" "$root/etc/usb-debug.conf"
-    cp "$tools/packages.txt" "$stage/userspace-packages.txt"
+    local header_diagnostics=$stage/busybox-readelf.err
+    local headers
+    if ! headers=$(readelf -hlW "$tools/bin/busybox.static" 2>"$header_diagnostics") ||
+        [[ -s $header_diagnostics ]]; then
+        cat "$header_diagnostics" >&2
+        die 'Could not read BusyBox ELF headers'
+    fi
+    rm -- "$header_diagnostics"
+    [[ $headers =~ Machine:[[:blank:]]+AArch64$'\n' ]] ||
+        die 'BusyBox must be an AArch64 executable'
+    [[ $headers =~ $'\n'[[:blank:]]*LOAD[[:blank:]] ]] ||
+        die 'BusyBox has no loadable ELF segments'
+    if [[ $headers =~ $'\n'[[:blank:]]*INTERP[[:blank:]] ]]; then
+        die 'The BusyBox executable must be statically linked'
+    fi
+    install -d "$root"/{bin,sbin,dev,proc,sys}
+    install -m 0755 "$tools/bin/busybox.static" "$root/bin/busybox"
 }
 
-prepare_image_build "$1" bringup
-pack_boot_image
+install_initramfs() {
+    local root=$1 name
+    install -d "$root/newroot"
+    install -m 0755 "$project/initramfs/init" "$root/init"
+    for name in sh mount umount mkdir cat dd grep sleep switch_root reboot; do
+        ln -s busybox "$root/bin/$name"
+    done
+}
+
+# The upstream generator looks up scripts/gen_init_cpio relative to Kbuild.
+generate_initramfs() (
+    local build_dir=$1 archive=$2
+    shift 2
+    cd "$build_dir/kbuild" || exit
+    run "$build_dir/linux/scripts/gen_initramfs.sh" -o "$archive" \
+        -d '@0' -u squash -g squash "$@" "$project/initramfs/devices.list"
+    [[ -s $archive ]] || die "Empty initramfs: $archive"
+)
+
+pack_kernel_payload() {
+    local image=$1 dtb=$2 payload=$3
+    local window=$((BOOT_RAMDISK_OFFSET - BOOT_KERNEL_OFFSET))
+    local raw_size gzip_size payload_size
+    raw_size=$(stat -c %s "$image")
+    python3 "$project/scripts/wrap-arm64-image" "$image" "$BOOT_KERNEL_OFFSET" "$window" |
+        gzip -n -9 -c > "$payload" || die 'Could not wrap the arm64 Image'
+    gzip_size=$(stat -c %s "$payload")
+    cat "$dtb" >> "$payload"
+    payload_size=$(stat -c %s "$payload")
+    printf 'Kernel bytes: raw=%s, gzip=%s, gzip+dtb=%s, ramdisk gap=%s\n' \
+        "$raw_size" "$gzip_size" "$payload_size" "$window"
+    printf 'Appended DTB starts at byte %s of the kernel payload\n' "$gzip_size"
+    ((raw_size <= window && payload_size <= window)) ||
+        die "Kernel (raw=$raw_size, gz+dtb=$payload_size) exceeds ramdisk gap ($window bytes)"
+}
+
+stage_update() {
+    local bundle=$stage/update
+    install -d "$bundle/modules"
+    ln "$stage/boot.img" "$bundle/boot.img"
+    cp -a -- "$output/modules/lib/modules/$kernel_release" "$bundle/modules/"
+    install -m755 -t "$bundle" "$project/scripts/stage-alioth-slot" \
+        "$project/tools/alioth-"{mark-slot-successful,write-boot}
+    install -m644 -t "$bundle" "$project/rootfs/overlay/etc/systemd/system/alioth-trial."{timer,service}
+}
+
+assemble_boot_image() {
+    local cmdline=$1 tools=$2
+    local start=$SECONDS
+    local root=$stage/rootfs
+    local firmware=$root/lib/firmware
+    local image=$kbuild/arch/arm64/boot/Image
+    local dtb=$kbuild/arch/arm64/boot/dts/$KERNEL_DTB
+    local image_size compatible kernel_addr
+
+    printf 'Alioth Linux %s\n' "$kernel_release"
+    install_busybox "$root" "$tools"
+    install_initramfs "$root"
+    install_wlan_firmware "$firmware"
+
+    generate_initramfs "$output" "$stage/initramfs.cpio" "$root"
+    gzip -n -9 "$stage/initramfs.cpio"
+    install -m0644 "$dtb" "$stage/alioth.dtb"
+    pack_kernel_payload "$image" "$stage/alioth.dtb" "$stage/Image.gz-dtb"
+    printf '%s\n' "$cmdline" > "$stage/cmdline.txt"
+    run mkbootimg --header_version "$BOOT_HEADER_VERSION" --pagesize "$BOOT_PAGE_SIZE" \
+        --base "$BOOT_BASE" --kernel_offset "$BOOT_KERNEL_OFFSET" \
+        --ramdisk_offset "$BOOT_RAMDISK_OFFSET" \
+        --tags_offset "$BOOT_TAGS_OFFSET" --cmdline "$cmdline" \
+        --kernel "$stage/Image.gz-dtb" --ramdisk "$stage/initramfs.cpio.gz" -o "$stage/boot.img"
+
+    image_size=$(stat -c %s "$stage/boot.img")
+    ((image_size > 0 && image_size <= BOOT_MAX_BYTES && image_size % BOOT_PAGE_SIZE == 0)) ||
+        die "Boot image size or alignment is invalid: $image_size bytes"
+    # Android v0: kernel_addr follows the eight-byte magic and kernel_size.
+    kernel_addr=$(od -An -j12 -N4 -tu4 --endian=little "$stage/boot.img")
+    ((kernel_addr == BOOT_BASE + BOOT_KERNEL_OFFSET)) || die 'Unexpected kernel address in boot.img'
+    run unpack_bootimg --boot_img "$stage/boot.img" --out "$stage/unpacked"
+    cmp "$stage/Image.gz-dtb" "$stage/unpacked/kernel"
+    cmp "$stage/initramfs.cpio.gz" "$stage/unpacked/ramdisk"
+    rm -r -- "$stage/unpacked"
+
+    gzip -dc "$stage/initramfs.cpio.gz" | cpio --quiet -it > "$stage/initramfs-files.txt"
+    compatible=$(fdtget "$stage/alioth.dtb" / compatible)
+    printf 'DTB compatible: %s\n' "$compatible"
+    printf 'Early kernel modules: none\n'
+    printf 'Firmware staged for built-in WLAN:\n'
+    find "$firmware" -type f -printf '%P\n' | sort
+    (cd "$stage" && stat -c '%n %s bytes' Image.gz-dtb initramfs.cpio.gz boot.img alioth.dtb)
+    printf 'Elapsed %d s\n' "$((SECONDS - start))"
+}
+
+pack_boot_image() {
+    local cmdline slot=${1:-} destination=$output/boot-image
+    cmdline=$(boot_cmdline "$slot" "$kernel_release")
+    if [[ -n $slot ]]; then
+        destination+="-$slot"
+    fi
+    local userspace_cache=$project/out/toolchain/alpine-v3.25
+    local tools=$userspace_cache/aarch64/files
+    local tool
+    for tool in mkbootimg unpack_bootimg gzip cpio readelf fdtget python3; do
+        command -v "$tool" >/dev/null || die "Required build tool missing: $tool"
+    done
+    [[ -f $userspace_cache/.prepare.lock ]] || die 'Run scripts/prepare-initramfs-userspace first'
+    exec 8<"$userspace_cache/.prepare.lock"
+    flock -s 8
+    [[ -s $tools/bin/busybox.static && -s $tools/packages.txt ]] ||
+        die 'Run scripts/prepare-initramfs-userspace first'
+
+    stage=$(mktemp -d "$output/.boot-image.XXXXXX")
+    trap 'rm -rf -- "$stage"' EXIT
+    assemble_boot_image "$cmdline" "$tools" 2>&1 | tee "$stage/build.log"
+    if [[ -n $slot ]]; then
+        stage_update
+    fi
+    chmod 0755 "$stage"
+    if [[ -e $destination ]]; then
+        mv -T --exchange --no-copy -- "$stage" "$destination"
+    else
+        mv -T -- "$stage" "$destination"
+    fi
+    printf 'Boot image at %s\n' "$destination/boot.img"
+}
+
+prepare_image_build
+pack_boot_image "${2:-}"

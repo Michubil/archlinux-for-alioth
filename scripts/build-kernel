@@ -1,26 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-die() {
-    printf '%s\n' "$*" >&2
-    exit 1
-}
-
-run() {
-    printf '+'
-    printf ' %q' "$@"
-    printf '\n'
-    "$@"
-}
-
 cleanup() {
-    rm -f -- "$source_inputs"
-    if [[ ${preparing_source:-} == 1 ]]; then
-        git -C "$kernel_source" restore --source=HEAD --staged --worktree -- .
-        git -C "$kernel_source" ls-files --error-unmatch -- "$dts_path" >/dev/null 2>&1 ||
-            rm -f -- "$kernel_source/$dts_path"
-        rm -f -- "$stamp" "$staged_diff"
-    fi
     if [[ -n ${module_stage:-} ]]; then
         rm -rf -- "$module_stage"
     fi
@@ -35,36 +16,23 @@ check_kernel_source() {
         die "Could not check untracked files in $kernel_source"
     git -C "$kernel_source" diff --quiet && [[ -z $untracked ]] ||
         die "Finish or move local worktree edits before building: $kernel_source"
-    if [[ -f $stamp ]]; then
-        git -C "$kernel_source" diff --cached --binary --no-ext-diff | cmp -s "$staged_diff" - ||
-            die "Unexpected staged changes or missing build state in $kernel_source"
-    else
-        git -C "$kernel_source" diff --cached --quiet ||
-            die "Unexpected staged changes in $kernel_source"
-    fi
 }
 
-if [[ $# -ne 2 || ! $1 =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
-    die "Usage: ${0##*/} DEVICE {bringup|production}"
-fi
-device=$1
-profile=$2
-case "$profile" in
-    bringup|production) ;;
-    *) die "Unknown kernel profile: $profile" ;;
-esac
+script=$(realpath -e -- "${BASH_SOURCE[0]}")
+project=${script%/*/*}
+# shellcheck source=scripts/lib/alioth
+source "$project/scripts/lib/alioth"
+
+[[ $# -eq 0 ]] || die "Usage: ${0##*/}"
 jobs=${JOBS:-16}
 [[ $jobs =~ ^[1-9][0-9]*$ ]] || die 'JOBS must be a positive integer'
 
-project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
-device_dir=$project/devices/$device
-source "$project/scripts/lib/kernel-build-state"
-load_kernel_config
-export PATH="$project/out/toolchain/dtschema-3.14/bin:$PATH"
+load_config
+use_dtschema
 
 for tool in git flock gzip make clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy \
     llvm-objdump llvm-readelf llvm-strip bc bison flex pkg-config depmod \
-    python3.14 dt-mk-schema dt-validate; do
+    sha256sum python3 dt-mk-schema dt-validate; do
     command -v "$tool" >/dev/null || die "Required build tool missing: $tool"
 done
 if [[ ${CCACHE:-0} == 1 ]]; then
@@ -78,62 +46,42 @@ kernel_commit=$(git -C "$upstream" rev-parse --verify "$tag_ref^{commit}") ||
 [[ $kernel_commit == "$KERNEL_COMMIT" ]] ||
     die "$KERNEL_TAG resolves to $kernel_commit, expected $KERNEL_COMMIT"
 
-release_dir=$project/out/$device/$KERNEL_TAG
-output=$release_dir/$profile
-kernel_source=$release_dir/linux
+output=$project/out/$KERNEL_TAG
+kernel_source=$output/linux
 kbuild=$output/kbuild
-stamp=$release_dir/.source-inputs
-staged_diff=$release_dir/.source-diff
 mkdir -p "$kbuild"
 
 build() {
     local started=$SECONDS
     local dts_name=${KERNEL_DTB##*/}
-    local dts_file=$device_dir/dts/${dts_name%.dtb}.dts
-    dts_path=arch/arm64/boot/dts/${KERNEL_DTB%.dtb}.dts
-    local patch
-    local kernel_release
-    local -a patches fragments kbuild_make
+    local dts_file=$project/kernel/dts/${dts_name%.dtb}.dts
+    local dts_path=arch/arm64/boot/dts/${KERNEL_DTB%.dtb}.dts
+    local dtb image_size window kernel_release
+    local -a patches kbuild_make
 
     shopt -s nullglob
-    patches=("$device_dir"/patches/*.patch)
-
-    source_inputs=$(mktemp "$release_dir/.source-inputs.XXXXXX")
+    patches=("$project"/kernel/patches/*.patch)
     trap cleanup EXIT
-    for patch in "${patches[@]}" "$dts_file"; do
-        printf '\n%s\n' "${patch#"$project/"}"
-        cat "$patch"
-    done > "$source_inputs"
 
     if [[ ! -e $kernel_source ]]; then
         run git -C "$upstream" worktree add --detach "$kernel_source" "$tag_ref"
     fi
     check_kernel_source
-
-    if ! cmp -s "$source_inputs" "$stamp"; then
-        preparing_source=1
-        if [[ -f $stamp ]]; then
-            run git -C "$kernel_source" restore --source=HEAD --staged --worktree -- .
-        fi
-        if ((${#patches[@]})); then
-            run git -C "$kernel_source" apply --index -- "${patches[@]}"
-        fi
-        run install -Dm0644 "$dts_file" "$kernel_source/$dts_path"
-        run git -C "$kernel_source" add -- "$dts_path"
-        git -C "$kernel_source" diff --cached --binary --no-ext-diff --output="$staged_diff"
-        mv -f -- "$source_inputs" "$stamp"
-        preparing_source=0
+    run git -C "$kernel_source" reset --hard --quiet "$kernel_commit"
+    if ((${#patches[@]})); then
+        run git -C "$kernel_source" apply --index -- "${patches[@]}"
     fi
+    run install -Dm0644 "$dts_file" "$kernel_source/$dts_path"
+    run git -C "$kernel_source" add -- "$dts_path"
 
-    export ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION="-$device-$profile"
+    export ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION='-alioth'
     export KCONFIG_CONFIG="$kbuild/.config"
-    printf 'Device %s, profile %s, Linux Stable %s, jobs %s\n' "$device" "$profile" "$KERNEL_TAG" "$jobs"
+    printf 'Alioth Linux Stable %s, jobs %s\n' "$KERNEL_TAG" "$jobs"
     run clang --version
     run ld.lld --version
-    kernel_config_fragments
     cd "$kernel_source"
     run env KCONFIG_WARN_UNKNOWN_SYMBOLS=1 KCONFIG_WERROR=1 \
-        scripts/kconfig/merge_config.sh -n -s -O "$kbuild" "${fragments[@]}"
+        scripts/kconfig/merge_config.sh -n -s -O "$kbuild" "$project/kernel/alioth.config"
     check_boot_builtins "$KCONFIG_CONFIG"
 
     kbuild_make=(make -C "$kernel_source" "O=$kbuild" "ARCH=$ARCH" "LLVM=$LLVM" "-j$jobs")
@@ -142,16 +90,20 @@ build() {
     fi
     run "${kbuild_make[@]}" "$KERNEL_DTB"
     run dt-mk-schema -j -o "$state_stage/processed-schema.json" "$kernel_source/Documentation/devicetree/bindings"
-    local dtb=$kbuild/arch/arm64/boot/dts/$KERNEL_DTB
-    run python3.14 "$project/scripts/check-kernel-dtb" "$dtb" \
+    dtb=$kbuild/arch/arm64/boot/dts/$KERNEL_DTB
+    run python3 "$project/scripts/check-kernel-dtb" "$dtb" \
         "$state_stage/processed-schema.json" "${KERNEL_DTB_COMPATIBLE[@]}" \
-        --requirements "$device_dir/$KERNEL_DTB_REQUIREMENTS" \
+        --requirements "$project/$KERNEL_DTB_REQUIREMENTS" \
         --require-schema "${KERNEL_DTB_REQUIRED_SCHEMAS[@]}"
     mv -T -- "$state_stage/processed-schema.json" "$output/processed-schema.json"
     run "${kbuild_make[@]}" Image modules
-    # Exercise the boot packer's Kbuild tools without firmware or userspace.
-    generate_initramfs "$output" "$state_stage/devices.cpio"
-    pack_kernel_payload "$kbuild/arch/arm64/boot/Image" "$dtb" "$state_stage/Image.gz-dtb"
+
+    window=$((BOOT_RAMDISK_OFFSET - BOOT_KERNEL_OFFSET))
+    image_size=$(stat -c %s "$kbuild/arch/arm64/boot/Image")
+    printf 'Kernel bytes: raw=%s, ramdisk gap=%s\n' "$image_size" "$window"
+    ((image_size <= window)) ||
+        die "Kernel Image ($image_size bytes) exceeds ramdisk gap ($window bytes)"
+
     kernel_release=$(< "$kbuild/include/config/kernel.release")
     module_stage=$(mktemp -d "$output/.modules.XXXXXX")
     run "${kbuild_make[@]}" "INSTALL_MOD_PATH=$module_stage" modules_install
@@ -169,32 +121,28 @@ build() {
 
     printf 'Kernel release %s\n' "$kernel_release"
     printf 'Kbuild output %s\n' "$kbuild"
-    printf 'Board DTB %s\n' "$kbuild/arch/arm64/boot/dts/$KERNEL_DTB"
+    printf 'Board DTB %s\n' "$dtb"
     printf 'Installed modules %s\n' "$output/modules/lib/modules/$kernel_release"
     printf 'Elapsed %d s\n' "$((SECONDS - started))"
 }
 
 build_and_record() (
     local state=$output/kernel-build.state
+    local inputs_hash
     state_stage=$(mktemp -d "$output/.kernel-build.XXXXXX")
     trap 'rm -rf -- "$state_stage"' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
 
-    # Configuration and shell functions are already loaded when we queue.
-    kernel_inputs_state > "$state_stage/inputs"
-    exec 9>"$release_dir/.build.lock"
+    exec 9>"$output/.build.lock"
     flock 9
-    kernel_inputs_state | cmp -s -- "$state_stage/inputs" - ||
-        die 'Kernel inputs changed while waiting for the build lock. Restart the build.'
+    inputs_hash=$(kernel_inputs_hash)
 
     # An interrupted rebuild can leave a partially updated Kbuild tree.
     rm -f -- "$state"
     build 2>&1 | tee "$output/build.log"
-    kernel_build_state "$output" > "$state_stage/state" || die 'Could not record the completed kernel build'
-    kernel_inputs_state | cmp -s -- "$state_stage/inputs" - || die 'Kernel inputs changed during the build'
-    [[ -f $stamp ]] || die "Missing source input stamp for $kernel_source"
-    check_kernel_source
+    [[ $(kernel_inputs_hash) == "$inputs_hash" ]] || die 'Kernel inputs changed during the build'
+    printf '%s\n' "$inputs_hash" > "$state_stage/state"
     mv -T -- "$state_stage/state" "$state"
 )
 

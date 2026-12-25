@@ -37,17 +37,17 @@ def image_release(image, slot):
     size = page + sum((length + page - 1) // page * page for length in (kernel, ramdisk))
     if not kernel or not ramdisk or size != image.stat().st_size or size > 128 * 1024 * 1024:
         raise ValueError("unexpected boot image length")
-    cmdline = header[64:576].split(b"\0", 1)[0].decode("ascii")
-    if header[608] or "root=" in cmdline or "androidboot.slot_suffix=" in cmdline or "--" in cmdline.split():
-        raise ValueError("unexpected boot arguments")
+    cmdline = header[64:576].partition(b"\0")[0].decode("ascii")
     fields = cmdline.split()
+    if header[608] or "root=" in cmdline or "androidboot.slot_suffix=" in cmdline or "--" in fields:
+        raise ValueError("unexpected boot arguments")
     for expected in ("rdinit=/init", "alioth.rootdev=PARTLABEL=userdata", f"alioth.rootsubvol=@slot_{slot}"):
-        key = expected.split("=")[0]
+        key = expected.partition("=")[0]
         if [arg for arg in fields if arg.startswith(key + "=")] != [expected]:
             raise ValueError(f"expected {expected} in boot image")
     releases = [arg.removeprefix("alioth.release=") for arg in fields if arg.startswith("alioth.release=")]
-    if len(releases) != 1 or not re.fullmatch(r"[\w.+-]+-alioth-production", releases[0]):
-        raise ValueError("missing or invalid production kernel release")
+    if len(releases) != 1 or not re.fullmatch(r"[\w.+-]+-alioth", releases[0]):
+        raise ValueError("missing or invalid Alioth kernel release")
     return releases[0]
 
 
@@ -124,14 +124,14 @@ def install_trial(root, release):
     if dest.exists():
         # Replace only this release inside the unpublished snapshot.
         shutil.rmtree(dest)
-    shutil.copytree(modules, dest)
+    else:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+    modules.copy(dest, follow_symlinks=False, preserve_metadata=True)
     for file in modules.rglob("*"):
         if file.is_file() and not filecmp.cmp(file, dest / file.relative_to(modules), shallow=False):
             raise ValueError(f"module staging mismatch: {file}")
-    if (
-        output("modinfo", "-b", root, "-k", release, "-F", "vermagic", "pkcs8_key_parser").split(" ")[0]
-        != release
-    ):
+    vermagic = output("modinfo", "-b", root, "-k", release, "-F", "vermagic", "pkcs8_key_parser")
+    if vermagic.partition(" ")[0] != release:
         raise ValueError("module release mismatch")
 
     units = local_path(root, "etc/systemd/system")

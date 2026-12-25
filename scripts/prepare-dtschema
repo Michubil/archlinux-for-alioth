@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
-venv=$project/out/toolchain/dtschema-3.14
-if [[ ! -x $venv/bin/python3.14 ]]; then
-    uv venv --python /usr/bin/python3.14 "$venv"
+script=$(realpath -e -- "${BASH_SOURCE[0]}")
+project=${script%/*/*}
+# shellcheck source=scripts/lib/alioth
+source "$project/scripts/lib/alioth"
+
+use_dtschema
+if [[ ! -x $dtschema_venv/bin/python3 ]]; then
+    uv venv --python /usr/bin/python3 "$dtschema_venv"
 fi
-uv pip install --python "$venv/bin/python3.14" dtschema==2026.9
+uv pip install --python "$dtschema_venv/bin/python3" dtschema==2026.9

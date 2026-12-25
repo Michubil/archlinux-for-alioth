@@ -14,12 +14,13 @@ esac
 
 fastboot_cmd() { timeout 20s fastboot -s "$serial" "$@"; }
 getvar() {
-    local output
+    local output line value
     output=$(fastboot_cmd getvar "$1" 2>&1) || die "$output"
-    awk -v key="$1:" '
-        { sub(/^\(bootloader\)[[:space:]]*/, "") }
-        index($0, key) == 1 { print substr($0, length(key) + 1) }
-    ' <<<"$output" | tr -d ' \r'
+    while IFS= read -r line; do
+        [[ $line =~ ^(\(bootloader\)[[:blank:]]*)?"$1:"(.*)$ ]] || continue
+        value=${BASH_REMATCH[2]// /}
+        printf '%s\n' "${value%$'\r'}"
+    done <<< "$output"
 }
 expect() {
     local value

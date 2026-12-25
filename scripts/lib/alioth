@@ -1,0 +1,195 @@
+# Shared helpers for Alioth kernel, boot image, rootfs and project checks.
+# Entry points set project to the repository root before sourcing this file.
+
+die() {
+    printf '%s\n' "$*" >&2
+    exit 1
+}
+
+run() {
+    printf '+'
+    printf ' %q' "$@"
+    printf '\n'
+    "$@"
+}
+
+use_dtschema() {
+    local version
+    version=$(/usr/bin/python3 -c 'import sysconfig; print(sysconfig.get_python_version())')
+    dtschema_venv=$project/out/toolchain/dtschema-$version
+    export PATH="$dtschema_venv/bin:$PATH"
+}
+
+load_config() {
+    local root=${SOURCE_ROOT:-$project}
+    [[ -f $root/alioth.conf ]] || die "Missing alioth.conf in $root"
+    # shellcheck source=alioth.conf
+    source "$root/alioth.conf"
+
+    [[ $KERNEL_TAG =~ ^v([0-9]+\.[0-9]+)(\.[0-9]+)?$ ]] || die "Invalid KERNEL_TAG: $KERNEL_TAG"
+    [[ $KERNEL_SERIES == "${BASH_REMATCH[1]}.y" ]] || die "$KERNEL_TAG is outside $KERNEL_SERIES"
+    [[ $KERNEL_COMMIT =~ ^[0-9a-f]{40}$ ]] || die "Expected a full Linux Stable commit ID"
+    [[ $KERNEL_DTB =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+\.dtb$ ]] || die 'Invalid arm64 DTB target'
+    [[ -n ${KERNEL_DTB_COMPATIBLE[0]:-} && -n ${KERNEL_DTB_REQUIRED_SCHEMAS[0]:-} ]] ||
+        die 'Missing board compatible or required DTB schemas'
+    [[ -s $root/$KERNEL_DTB_REQUIREMENTS ]] || die 'Missing DTB requirements'
+    [[ -n ${BOOT_REQUIRED_BUILTINS[0]:-} ]] || die 'Missing boot requirements'
+    [[ $BOOT_HEADER_VERSION == 0 ]] || die 'Unsupported boot header version'
+    ((BOOT_PAGE_SIZE > 0 && BOOT_MAX_BYTES > 0 && BOOT_RAMDISK_OFFSET > BOOT_KERNEL_OFFSET)) ||
+        die 'Invalid boot image dimensions'
+    ((BOOT_BASE % 0x200000 == 0 && BOOT_KERNEL_OFFSET == 0x80000)) ||
+        die 'Alioth requires the legacy ABL entry at +512 KiB'
+    [[ $ROOTFS_SECTOR_SIZE == 4096 ]] || die 'alioth.conf: use 4096-byte Btrfs sectors'
+}
+
+require_boot_args() {
+    local expected key arg
+    local -a args matches
+    read -r -a args <<< "$1"
+    shift
+    for expected in "$@"; do
+        key=${expected%%=*}
+        matches=()
+        for arg in "${args[@]}"; do
+            [[ $arg == "$key="* ]] && matches+=("$arg")
+        done
+        [[ ${#matches[@]} == 1 && ${matches[0]} == "$expected" ]] ||
+            die "alioth.conf: expected exactly one '$expected'"
+    done
+}
+
+boot_cmdline() {
+    local slot=${1:-} release=${2:-} cmdline=$BOOT_CMDLINE
+    if [[ -n $slot ]]; then
+        [[ $slot =~ ^[ab]$ && $release =~ ^[a-zA-Z0-9._+-]+$ ]] ||
+            die 'Invalid slot or kernel release'
+    fi
+    [[ $cmdline != *$'\n'* && $cmdline != *$'\r'* ]] ||
+        die 'alioth.conf: put the command line on one line'
+    # Linux forwards everything after -- to init, including arguments appended by ABL.
+    [[ ! $cmdline =~ (^|[[:space:]])--([[:space:]]|$) ]] ||
+        die 'alioth.conf: remove -- from the kernel command line'
+    # ABL matches root= even inside a device-specific argument.
+    [[ $cmdline != *root=* && $cmdline != *androidboot.slot_suffix=* ]] ||
+        die 'alioth.conf: leave root= and androidboot.slot_suffix= to ABL, use alioth.rootdev'
+    [[ $BOOT_ROOT_PARTLABEL =~ ^[[:alnum:]_.-]+$ ]] || die 'alioth.conf: invalid BOOT_ROOT_PARTLABEL'
+    require_boot_args "$cmdline" rdinit=/init console=ttynull \
+        "alioth.rootdev=PARTLABEL=$BOOT_ROOT_PARTLABEL" alioth.rootsubvol=@
+    [[ $cmdline != *alioth.release=* ]] || die 'The packer supplies alioth.release'
+    if [[ -n $slot ]]; then
+        cmdline=${cmdline/"alioth.rootsubvol=@"/"alioth.rootsubvol=@slot_$slot"}
+        cmdline+=" alioth.release=$release"
+    fi
+    printf '%s\n' "$cmdline"
+}
+
+check_boot_builtins() {
+    local line symbol
+    local -a config
+    local -A builtins=()
+    mapfile -t config < "$1"
+    for line in "${config[@]}"; do
+        case $line in
+            CONFIG_COMPAT=[ym]|CONFIG_ANDROID_BINDER_IPC=[ym])
+                die 'Alioth requires native AArch64 userspace. Disable CONFIG_COMPAT and CONFIG_ANDROID_BINDER_IPC' ;;
+            CONFIG_*=y) builtins[${line%=y}]=1 ;;
+        esac
+    done
+
+    for symbol in ARM64 ARM64_4K_PAGES BLK_DEV_INITRD RD_GZIP \
+        DEVTMPFS PROC_FS SYSFS TMPFS UNIX98_PTYS INET \
+        USB_GADGET USB_CONFIGFS USB_CONFIGFS_NCM CONFIGFS_FS FW_LOADER \
+        "${BOOT_REQUIRED_BUILTINS[@]}"; do
+        [[ ${builtins[CONFIG_$symbol]-} ]] || die "Kernel requires CONFIG_$symbol=y"
+    done
+}
+
+kernel_inputs_hash() (
+    local commit dts_name=${KERNEL_DTB##*/}
+    shopt -s nullglob
+    cd -- "$project" || exit
+    commit=$(git -C sources/linux rev-parse --verify "refs/tags/$KERNEL_TAG^{commit}") || exit
+    {
+        printf 'tag=%s\ncommit=%s\n' "$KERNEL_TAG" "$commit"
+        sha256sum -- scripts/build-kernel scripts/check-kernel-dtb scripts/lib/alioth \
+            alioth.conf "$KERNEL_DTB_REQUIREMENTS" kernel/alioth.config \
+            kernel/patches/*.patch "kernel/dts/${dts_name%.dtb}.dts"
+    } | sha256sum | awk '{print $1}'
+)
+
+read_ssh_public_key() {
+    local path=$1 key
+    command -v ssh-keygen >/dev/null || die 'Required build tool missing: ssh-keygen'
+    [[ -f $path ]] || die "Missing SSH public key file: $path"
+    # Validate the same single, comment-free record that the image will contain.
+    key=$(awk '
+        NR != 1 || NF < 2 || $2 !~ /^[A-Za-z0-9+\/=]+$/ { exit 1 }
+        $1 !~ /^(ssh-mldsa44-ed25519|ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521))$/ { exit 1 }
+        { print $1, $2 }
+        END { if (NR != 1) exit 1 }
+    ' < "$path") || die 'Supply exactly one OpenSSH public key without authorized_keys options'
+    ssh-keygen -e -m RFC4716 -f /dev/stdin <<< "$key" >/dev/null || die 'Invalid OpenSSH public key'
+    printf '%s\n' "$key"
+}
+
+install_ssh_public_key() {
+    local root=$1 key=$2
+    install -d -m0700 "$root/root/.ssh"
+    printf '%s\n' "$key" > "$root/root/.ssh/authorized_keys"
+    chmod 0600 "$root/root/.ssh/authorized_keys"
+}
+
+check_kernel_build() {
+    local file expected actual
+    [[ -s $state ]] || die 'No completed kernel build. Run scripts/build-kernel.'
+    for file in "$kbuild/arch/arm64/boot/Image" "$kbuild/arch/arm64/boot/dts/$KERNEL_DTB" \
+        "$kbuild/include/config/kernel.release" "$kbuild/scripts/gen_init_cpio" \
+        "$output/linux/scripts/gen_initramfs.sh"; do
+        [[ -s $file && ! -L $file ]] || die "Missing kernel artifact: $file"
+    done
+    kernel_release=$(< "$kbuild/include/config/kernel.release")
+    [[ -s $output/modules/lib/modules/$kernel_release/modules.dep.bin ]] ||
+        die "Missing installed modules for $kernel_release"
+    expected=$(< "$state")
+    actual=$(kernel_inputs_hash)
+    [[ $actual == "$expected" ]] ||
+        die 'Kernel inputs changed after the completed build. Run scripts/build-kernel.'
+}
+
+prepare_image_build() {
+    load_config
+    output=$project/out/$KERNEL_TAG
+    kbuild=$output/kbuild
+    state=$output/kernel-build.state
+
+    # Open the kernel builder's lock without creating root-owned files under sudo.
+    [[ -f $output/.build.lock ]] || die 'Run scripts/build-kernel first'
+    exec 9<"$output/.build.lock"
+    flock 9
+    check_kernel_build
+}
+
+install_wlan_firmware() {
+    local root=${SOURCE_ROOT:-$project}
+    python3 "$project/scripts/check-image-inputs" "$root" "$BOOT_WLAN_MANIFEST" "$BOOT_WLAN_TARGET" \
+        --wlan-source "$BOOT_WLAN_SOURCE" --stage-firmware "$1"
+}
+
+# Stage the same validated files and tools in the CI root and the rootfs image.
+stage_rootfs_files() {
+    local target=$1 root=${SOURCE_ROOT:-$project}
+    local -a firmware_args=()
+    case "$2" in
+        image) firmware_args=(--stage-firmware "$target/usr/lib/firmware") ;;
+        ci) ;;
+        *) die "Unknown rootfs staging mode: $2" ;;
+    esac
+    bash -n "$root/$BOOT_USB_CONFIG"
+    # shellcheck source=/dev/null
+    source "$root/$BOOT_USB_CONFIG"
+    [[ -n $USB_UDC && -n $USB_PRODUCT && -n $USB_NCM_HOST_MAC && -n $USB_NCM_DEV_MAC &&
+       $USB_NCM_HOST_MAC != "$USB_NCM_DEV_MAC" ]] || die 'Invalid USB gadget settings'
+    python3 "$project/scripts/check-image-inputs" "$root" "$BOOT_WLAN_MANIFEST" "$BOOT_WLAN_TARGET" \
+        "$ROOTFS_ACCELERATOR_MANIFEST" --wlan-source "$BOOT_WLAN_SOURCE" \
+        --usb "$USB_NCM_DEV_MAC" "$USB_NCM_ADDRESS" --stage-root "$target" "${firmware_args[@]}"
+}

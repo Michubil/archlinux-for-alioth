@@ -12,8 +12,8 @@ from unittest.mock import patch
 PROJECT = Path(__file__).resolve().parents[2]
 SCRIPTS = PROJECT / "scripts"
 STAGE = runpy.run_path(str(SCRIPTS / "stage-alioth-slot"))
-SLOT = runpy.run_path(str(PROJECT / "devices/alioth/tools/alioth-mark-slot-successful"))
-RELEASE = "7.4.0-alioth-production"
+SLOT = runpy.run_path(str(PROJECT / "tools/alioth-mark-slot-successful"))
+RELEASE = "7.4.0-alioth"
 CMDLINE = f"rdinit=/init alioth.rootdev=PARTLABEL=userdata alioth.rootsubvol=@slot_a alioth.release={RELEASE}"
 
 
@@ -35,7 +35,7 @@ class StagingTest(unittest.TestCase):
             STAGE["image_release"](image, "a")
 
     def test_snapshot_preserves_data_mounts(self):
-        text = (PROJECT / "devices/alioth/overlay/etc/fstab").read_text()
+        text = (PROJECT / "rootfs/overlay/etc/fstab").read_text()
         first = STAGE["change_root"](text, "@", "@slot_a")
         self.assertEqual(first, text.replace("subvol=@,", "subvol=@slot_a,"))
         second = STAGE["change_root"](first, "@slot_a", "@slot_b")

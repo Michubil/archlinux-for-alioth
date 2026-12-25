@@ -43,20 +43,19 @@ jobs:
           kernel=true
           if [[ $GITHUB_EVENT_NAME != workflow_dispatch && -n $BASE_SHA ]] &&
             git -c safe.directory="$PWD" diff --quiet "$BASE_SHA" HEAD -- \
-              config/kernel initramfs/devices.list ':(glob)devices/alioth/config/*.config' \
-              devices/alioth/config/dtb-requirements.toml devices/alioth/dts devices/alioth/patches \
-              devices/alioth/device.conf devices/alioth/boot.conf scripts/build-kernel scripts/prepare-dtschema \
-              scripts/check-kernel-dtb scripts/wrap-arm64-image scripts/lib/kernel-build-state .github/workflows/ci.yml; then
+              alioth.conf kernel \
+              scripts/build-kernel scripts/prepare-dtschema scripts/check-kernel-dtb \
+              scripts/lib/alioth .github/workflows/ci.yml; then
             kernel=false
           fi
           printf 'kernel=%s\n' "$kernel" >> "$GITHUB_OUTPUT"
           printf 'Kernel builds requested: %s\n' "$kernel" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check scripts, workflow, image regressions and systemd units
-        run: ./scripts/check-project alioth
+        run: ./scripts/check-project
 
   kernel:
-    name: Alioth kernel (${{ matrix.profile }})
+    name: Alioth kernel
     needs: checks
     if: needs.checks.outputs.kernel == 'true'
     runs-on: ubuntu-24.04
@@ -65,10 +64,6 @@ jobs:
     env:
       CCACHE_MAXSIZE: 2.5G
       KBUILD_EXTRA_WARN: e
-    strategy:
-      fail-fast: false
-      matrix:
-        profile: [bringup, production]
     steps:
       - name: Install Arch build tools
         run: |
@@ -83,7 +78,7 @@ jobs:
       - name: Resolve build metadata
         id: meta
         run: |
-          source devices/alioth/device.conf
+          source alioth.conf
           clang_ver=$(clang --version | head -n1 | tr -cs 'A-Za-z0-9._-' '-' | sed 's/^-//; s/-$//')
           printf 'kernel_tag=%s\n' "$KERNEL_TAG" >> "$GITHUB_OUTPUT"
           printf 'kernel_commit=%s\n' "$KERNEL_COMMIT" >> "$GITHUB_OUTPUT"
@@ -124,7 +119,7 @@ jobs:
           [[ $actual == "$EXPECTED_COMMIT" ]]
 
       - name: Save Linux Stable bare cache
-        if: matrix.profile == 'production' && steps.linux-cache.outputs.cache-hit != 'true'
+        if: steps.linux-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -139,13 +134,12 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-v2-W${{ env.KBUILD_EXTRA_WARN }}-${{ matrix.profile }}-${{ steps.meta.outputs.kernel_commit }}-${{ steps.meta.outputs.clang_ver }}-${{ hashFiles('config/kernel/**', 'devices/alioth/config/*.config', 'devices/alioth/patches/**') }}
+          key: ccache-v2-W${{ env.KBUILD_EXTRA_WARN }}-${{ steps.meta.outputs.kernel_commit }}-${{ steps.meta.outputs.clang_ver }}-${{ hashFiles('kernel/alioth.config', 'kernel/patches/**') }}
           restore-keys: |
-            ccache-v2-W${{ env.KBUILD_EXTRA_WARN }}-${{ matrix.profile }}-${{ steps.meta.outputs.kernel_commit }}-${{ steps.meta.outputs.clang_ver }}-
+            ccache-v2-W${{ env.KBUILD_EXTRA_WARN }}-${{ steps.meta.outputs.kernel_commit }}-${{ steps.meta.outputs.clang_ver }}-
 
-      - name: Build ${{ matrix.profile }} kernel
+      - name: Build Alioth kernel
         env:
-          PROFILE: ${{ matrix.profile }}
           KERNEL_COMMIT: ${{ steps.meta.outputs.kernel_commit }}
           CCACHE: "1"
           CCACHE_COMPILERCHECK: content
@@ -159,15 +153,13 @@ jobs:
           export SOURCE_DATE_EPOCH KBUILD_BUILD_TIMESTAMP
           mkdir -p "$CCACHE_DIR"
           ccache --zero-stats
-          ./scripts/build-kernel alioth "$PROFILE" 2>&1 | tee "$RUNNER_TEMP/kernel.log"
+          ./scripts/build-kernel 2>&1 | tee "$RUNNER_TEMP/kernel.log"
 
       - name: Summarize build and compiler cache
         if: ${{ !cancelled() }}
-        env:
-          PROFILE: ${{ matrix.profile }}
         run: |
           {
-            printf '### Alioth %s\n\n```text\n' "$PROFILE"
+            printf '### Alioth kernel\n\n```text\n'
             if [[ -f $RUNNER_TEMP/toolchain.log ]]; then
               cat "$RUNNER_TEMP/toolchain.log"
             fi
@@ -194,7 +186,7 @@ jobs:
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: alioth-${{ matrix.profile }}-diagnostics
+          name: alioth-diagnostics
           path: |
             ${{ runner.temp }}/arch-tools.log
             ${{ runner.temp }}/toolchain.log
@@ -202,8 +194,8 @@ jobs:
             ${{ runner.temp }}/dtschema.log
             ${{ runner.temp }}/ccache.log
             ${{ runner.temp }}/kernel.log
-            out/alioth/*/${{ matrix.profile }}/build.log
-            out/alioth/*/${{ matrix.profile }}/kbuild/.config
+            out/*/build.log
+            out/*/kbuild/.config
           include-hidden-files: true
           if-no-files-found: ignore
 
