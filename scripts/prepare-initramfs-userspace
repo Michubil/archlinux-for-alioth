@@ -8,7 +8,7 @@ apk_root=$cache/apk-root
 repo=https://dl-cdn.alpinelinux.org/alpine/v3.25/main
 apk_package=$cache/apk-tools-static-3.0.11-r0.apk
 keys_package=$cache/alpine-keys-2.6-r0.apk
-package=busybox-static-1.38.0-r9
+package='busybox-static-1.38.0-r9'
 busybox=$cache/aarch64/packages/$package.apk
 
 mkdir -p "$cache/aarch64/packages" "$apk_root/etc/apk/keys"
