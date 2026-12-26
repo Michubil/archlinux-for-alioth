@@ -1,0 +1,15 @@
+[Unit]
+Description=Calibrate the PM8150 counter against synchronized system time
+After=alioth-rtc-restore.service
+ConditionPathExists=/run/systemd/timesync/synchronized
+ConditionPathExists=/sys/class/rtc/rtc0/raw_seconds
+
+[Service]
+Type=oneshot
+StateDirectory=alioth-rtc
+StateDirectoryMode=0700
+ExecStart=/usr/lib/alioth/alioth-rtc save
+CapabilityBoundingSet=CAP_SYS_TIME
+
+[Install]
+WantedBy=multi-user.target

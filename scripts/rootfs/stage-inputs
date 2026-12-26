@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+
+import argparse
+import configparser
+import os
+import re
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+type FilePlan = dict[Path, tuple[Path, str]]
+
+
+def relative_path(value: str) -> bool:
+    return all(part not in {"", ".", ".."} for part in value.split("/"))
+
+
+def add_manifest(files: FilePlan, path: Path, source: Path, prefix: Path) -> None:
+    lines = path.read_text(encoding="utf-8", newline="").splitlines(keepends=True)
+    if not lines:
+        raise ValueError(f"{path}: empty firmware manifest")
+    for number, line in enumerate(lines, 1):
+        fields = re.fullmatch(r"[ \t]*(\S+)[ \t]+(\S+)[ \t]*\n", line)
+        if not fields or not all(relative_path(field) for field in fields.groups()):
+            raise ValueError(f"{path}:{number}: expected two relative firmware paths and an LF newline")
+        target = prefix / fields[2]
+        if target in files:
+            raise ValueError(f"{path}:{number}: duplicate firmware destination {target}")
+        files[target] = (source / fields[1], "0644")
+
+
+def firmware_files(args: argparse.Namespace) -> FilePlan:
+    reference = args.root / "sources/reference"
+    regdb = Path(os.environ.get("REGDB_DIR") or "/usr/lib/firmware")
+    files = {Path(name): (regdb / name, "0644") for name in ("regulatory.db", "regulatory.db.p7s")}
+    wlan = reference / "firmware/stock" / args.wlan_source
+    target = Path(args.wlan_target)
+    add_manifest(files, args.root / args.wlan_manifest, wlan, target)
+    if target / "board.bin" not in files:
+        raise ValueError(f"{args.wlan_manifest}: supply the board-specific board.bin")
+    if args.accelerator_manifest:
+        add_manifest(files, args.root / args.accelerator_manifest, reference, Path())
+    generic = target / "board-2.bin"
+    if generic in files or (
+        args.stage_firmware and any((args.stage_firmware / target).glob("board-2.bin*"))
+    ):
+        raise ValueError(f"Remove {generic} from the image inputs to keep the board-specific board.bin active")
+    return files
+
+
+def install_files(files: FilePlan, root: Path) -> None:
+    for target, (source, mode) in files.items():
+        subprocess.run(["install", "-Dm", mode, "--", source, root / target], check=True)
+
+
+def rootfs_files(root: Path) -> FilePlan:
+    overlay = root / "rootfs/overlay"
+    if not overlay.is_dir():
+        raise ValueError(f"{overlay}: missing rootfs overlay")
+    files: FilePlan = {}
+    provisioned = (
+        "etc/hostname",
+        "etc/machine-id",
+        "etc/resolv.conf",
+        "etc/ssh/ssh_host_*",
+        "etc/systemd/network/10-alioth-wlan.link",
+        "root/.ssh/**",
+        "var/lib/iwd/**",
+    )
+
+    def fail(error: OSError) -> None:
+        raise error
+
+    for directory, dirs, names, fd in os.fwalk(overlay, onerror=fail):
+        dirs.sort()
+        parent = Path(directory).relative_to(overlay)
+        for name in sorted(names):
+            mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
+            if not stat.S_ISREG(mode):
+                continue
+            target = parent / name
+            source = overlay / target
+            if target.is_relative_to("usr/lib/firmware") or target.is_relative_to("lib/firmware"):
+                raise ValueError(f"{source}: use a firmware manifest for /{target}")
+            if any(target.full_match(pattern) for pattern in provisioned):
+                raise ValueError(
+                    f"{source}: remove /{target} from the overlay. Use build-rootfs options or first-boot provisioning."
+                )
+            files[target] = (source, "0755" if mode & 0o111 else "0644")
+    return files
+
+
+def check_sqe(path: Path) -> None:
+    with path.open("rb") as firmware:
+        header = firmware.read(8)
+    if len(header) != 8:
+        raise ValueError(f"{path}: incomplete A650 SQE header")
+    version = int.from_bytes(header[4:], "little") & 0xFFF
+    if version < 0x095:
+        raise ValueError(
+            f"{path}: A650 SQE 0x{version:03x} is older than 0x095, use linux-firmware/qcom/a650_sqe.fw"
+        )
+
+
+def check_usb_network(files: FilePlan, usb_mac: str, usb_address: str) -> None:
+    target = Path("etc/systemd/network/30-usb-debug.network")
+    if target not in files:
+        raise ValueError(f"/{target}: missing USB debug network configuration")
+    path = files[target][0]
+    config = configparser.ConfigParser(strict=False, interpolation=None, delimiters=("=",))
+    config.optionxform = str
+    with path.open(encoding="utf-8") as stream:
+        config.read_file(stream)
+    actual_mac = config.get("Match", "MACAddress", fallback=None)
+    if actual_mac is None or actual_mac.lower() != usb_mac.lower():
+        raise ValueError(f"{path}: set [Match] MACAddress={usb_mac}")
+    if config.get("Network", "Address", fallback=None) != usb_address:
+        raise ValueError(f"{path}: set [Network] Address={usb_address}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("root", type=Path)
+    parser.add_argument("wlan_manifest")
+    parser.add_argument("wlan_target")
+    parser.add_argument("accelerator_manifest", nargs="?")
+    parser.add_argument("--wlan-source", required=True)
+    parser.add_argument("--usb", nargs=2, metavar=("DEVICE_MAC", "ADDRESS"))
+    parser.add_argument("--stage-root", type=Path)
+    parser.add_argument("--stage-firmware", type=Path)
+    args = parser.parse_args()
+    if args.stage_root:
+        if not args.accelerator_manifest or not args.usb or not all(args.usb):
+            parser.error("rootfs staging requires the accelerator manifest, USB device MAC and address")
+    elif not args.stage_firmware or args.accelerator_manifest or args.usb:
+        parser.error("boot staging requires --stage-firmware and only the WLAN manifest")
+    try:
+        paths = (args.wlan_manifest, args.wlan_source, args.wlan_target, args.accelerator_manifest)
+        if not all(relative_path(path) for path in paths if path is not None):
+            raise ValueError("Firmware paths must be relative")
+        firmware = firmware_files(args)
+        if args.stage_root:
+            files = rootfs_files(args.root)
+            check_usb_network(files, *args.usb)
+            if args.stage_firmware:
+                sqe = firmware.get(Path("qcom/a650_sqe.fw"))
+                if sqe is None:
+                    raise ValueError(f"{args.accelerator_manifest}: missing qcom/a650_sqe.fw")
+                check_sqe(sqe[0])
+            install_files(files, args.stage_root)
+        if args.stage_firmware:
+            install_files(firmware, args.stage_firmware)
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)
+    except (OSError, ValueError, configparser.Error) as error:
+        sys.exit(str(error))

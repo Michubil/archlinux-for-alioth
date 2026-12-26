@@ -1,5 +1,4 @@
 #!/bin/sh
-# Use Alioth's own root arguments because ABL appends its own root= and init=.
 PATH=/sbin:/bin
 export PATH
 

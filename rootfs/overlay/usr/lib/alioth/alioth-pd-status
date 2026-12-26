@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+
+import sys
+import time
+from pathlib import Path
+
+
+def single(paths, label):
+    matches = list(paths)
+    if len(matches) != 1:
+        raise ValueError(f"expected one {label}, found {len(matches)}")
+    return matches[0]
+
+
+def sample(root):
+    supplies = root / "power_supply"
+    usb = supplies / "pm8150b-usb"
+    tcpm = single(supplies.glob("tcpm-source-psy-*"), "TCPM supply")
+    mode = single((root / "typec").glob("port*/power_operation_mode"), "Type-C port")
+
+    def read(path):
+        return path.read_text().strip()
+
+    if read(usb / "present") != "1" or read(usb / "online") != "1":
+        raise ValueError("SMB5 USB input absent or inactive")
+    if read(mode) != "usb_power_delivery" or read(tcpm / "online") != "1":
+        raise ValueError("no active fixed PD contract (detached, negotiating or non-PD)")
+    pd_types = {"[PD]", "[PD_PPS]", "[PD_SPR_AVS]", "[PD_PPS_SPR_AVS]"}
+    if pd_types.isdisjoint(read(tcpm / "usb_type").split()):
+        raise ValueError("unexpected TCPM supply type")
+    voltage = int(read(tcpm / "voltage_now"))
+    contract = int(read(tcpm / "current_now"))
+    if voltage != 5_000_000 or not 0 < contract <= 3_000_000:
+        raise ValueError(f"unexpected contract: {voltage} uV, {contract} uA")
+    configured = int(read(usb / "input_current_limit"))
+    settled = int(read(usb / "current_max"))
+    if not 0 < configured <= 5_000_000 or not 0 < settled <= 5_000_000:
+        raise ValueError(f"invalid SMB5 limits: {configured} / {settled} uA")
+    return contract, configured, settled
+
+
+def main():
+    root = Path("/sys/class")
+    try:
+        first = sample(root)
+        time.sleep(1)
+        second = sample(root)
+        if first != second:
+            raise ValueError("limits changed during sampling; retry after negotiation")
+    except (OSError, ValueError) as error:
+        print(f"unconfirmed: {error}", file=sys.stderr)
+        return 2
+
+    contract, configured, settled = second
+    print(f"5 V limits (uA): TCPM={contract} SMB5={configured} AICL={settled}")
+    if settled > min(contract, configured):
+        print("AICL exceeds the lower of the contract and configured limits", file=sys.stderr)
+        return 1
+    if configured > contract:
+        print("SMB5 configuration exceeds the PD contract", file=sys.stderr)
+        return 1
+    if settled < contract:
+        print("SMB5 or AICL limits input below the PD contract")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

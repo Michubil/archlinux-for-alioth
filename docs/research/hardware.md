@@ -10,7 +10,7 @@ The sole target is the China `M2012K11AC` with Snapdragon 870 (SM8250 v2.1), 8 G
 
 | Hardware | Linux support and observations |
 | --- | --- |
-| CPU and interrupts | Four Cortex-A55 and four Cortex-A77 CPUs in 4+3+1 domains. The [board DTS](../../kernel/dts/sm8250-xiaomi-alioth.dts) adds `cpu7_opp22` at 3.1872 GHz. The [handset measurements](target-unit.md#cpu-and-thermal-measurements) showed CPU7 at a median 3.1872 GHz under single-core load and 2.8416 GHz under all-core load. The upstream SoC DTSI supplies PSCI/SMCCC, GICv3, the architectural timer and Qualcomm PDC. |
+| CPU and interrupts | Four Cortex-A55 and four Cortex-A77 CPUs in 4+3+1 domains. The [board DTS](../../kernel/patches/0009-arm64-dts-qcom-add-xiaomi-redmi-k40-alioth.patch) adds `cpu7_opp22` at 3.1872 GHz. The [handset measurements](target-unit.md#cpu-and-thermal-measurements) showed CPU7 at a median 3.1872 GHz under single-core load and 2.8416 GHz under all-core load. The upstream SoC DTSI supplies PSCI/SMCCC, GICv3, the architectural timer and Qualcomm PDC. |
 | RAM and firmware | ABL establishes live DRAM banks (`80894000`–`27fffffff`), SMEM and RPMh command DB. The mainline layout includes 22 reservations matching the captured Android FDT plus a 1 MiB Ramoops region at `0xb0000000`. The reserved range was observed in `/proc/iomem`. |
 | UFS `1d84000` | `SCSI_UFS_QCOM` and QMP UFS PHY probe `WDC SDINFDK4-128G` (`rev=1270`, 6 LUNs, 4096-byte logical blocks) cleanly using upstream timing and PM8150 L17/L6/S4/L5/L9 rails. |
 | SoC power and I/O | RPMh/GCC, AOSS reset, refgen regulator, SM8250 interconnect, EPSS, SPMI PMIC arbiter, apps/Adreno SMMUs, and TLMM (`gpio-reserved-ranges = <28 4>, <40 4>`). |
@@ -27,7 +27,7 @@ The sole target is the China `M2012K11AC` with Snapdragon 870 (SM8250 v2.1), 8 G
 | Hardware | Linux support and observations |
 | --- | --- |
 | USB-C | DWC3 high-speed on UTMI, SNPS USB2 PHY and PM8150B TCPM support ConfigFS NCM (`192.168.77.2/30`). |
-| Recovery and diagnostics | The APSS watchdog registered `/dev/watchdog0`, and `simpledrm` provided the `tty0` console. The board configures PSCI, PMIC PON (`mode-bootloader` / `mode-recovery`), PM8941 power/resin keys, PM8150 GPIO6 Volume Up and pstore. [Warm reboot](target-unit.md#boot-and-recovery) preserved the previous console and kernel log. Watchdog reset remains pending. |
+| Recovery and diagnostics | The APSS watchdog registered `/dev/watchdog0`, and the headless console runs on `ttynull` while `simplefb` clears the boot splash. The board configures PSCI, PMIC PON (`mode-bootloader` / `mode-recovery`), PM8941 power/resin keys, PM8150 GPIO6 Volume Up and pstore. [Warm reboot](target-unit.md#boot-and-recovery) preserved the previous console and kernel log. Watchdog reset remains pending. |
 
 ## P1 Wi-Fi
 

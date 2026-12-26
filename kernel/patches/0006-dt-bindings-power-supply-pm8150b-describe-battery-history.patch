@@ -1,0 +1,40 @@
+Subject: [PATCH 6/9] dt-bindings: power: supply: pm8150b: Describe battery history
+
+Allow the fuel gauge to reference the monitored battery and an optional
+NVMEM cell containing the firmware cycle counts and learned capacity.
+
+---
+diff --git a/Documentation/devicetree/bindings/power/supply/qcom,pm8150b-power.yaml b/Documentation/devicetree/bindings/power/supply/qcom,pm8150b-power.yaml
+index 451db11..7754ac2 100644
+--- a/Documentation/devicetree/bindings/power/supply/qcom,pm8150b-power.yaml
++++ b/Documentation/devicetree/bindings/power/supply/qcom,pm8150b-power.yaml
+@@ -42,6 +42,19 @@ properties:
+   power-supplies:
+     maxItems: 1
+ 
++  monitored-battery: true
++
++  nvmem-cells:
++    description: Firmware cookie, eight little-endian cycle buckets and learned capacity in mAh.
++    maxItems: 1
++
++  nvmem-cell-names:
++    const: fg-history
++
++dependencies:
++  nvmem-cells: [nvmem-cell-names]
++  nvmem-cell-names: [nvmem-cells]
++
+ required:
+   - compatible
+   - reg
+@@ -66,6 +79,9 @@ allOf:
+             - const: usbin-plugin
+             - const: chg-state-change
+         power-supplies: false
++        monitored-battery: false
++        nvmem-cells: false
++        nvmem-cell-names: false
+     else:
+       properties:
+         reg:

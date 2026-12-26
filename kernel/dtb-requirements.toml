@@ -1,9 +1,7 @@
-# ABL selects the Alioth board on Kona v2.1.
 ["/"]
 "qcom,board-id" = [44, 0]
 "qcom,msm-id" = [356, 0x20001]
 
-# Access to these GPIOs hung the handset during TLMM probe.
 ["/soc@0/pinctrl@f100000"]
 gpio-reserved-ranges = [28, 4, 40, 4]
 
@@ -11,7 +9,11 @@ gpio-reserved-ranges = [28, 4, 40, 4]
 mode-bootloader = [2]
 mode-recovery = [1]
 
-# Clear one frame at the start of the stock 35 MiB splash region.
+["/soc@0/spmi@c440000/pmic@0/rtc@6000"]
+allow-set-time = false
+nvmem-cells = false
+"qcom,uefi-rtc-info" = false
+
 ["/chosen/framebuffer@9c000000"]
 compatible = "simple-framebuffer"
 reg = [0, 0x9c000000, 0, 10368000]
@@ -32,7 +34,6 @@ record-size = [0x40000]
 console-size = [0x80000]
 max-reason = [5]
 
-# Firmware carveouts for Adreno ZAP, Venus, ADSP and CDSP.
 ["/reserved-memory/memory@8681a000"]
 reg = [0, 0x8681a000, 0, 0x2000]
 
@@ -42,7 +43,6 @@ reg = [0, 0x86e00000, 0, 0x00500000]
 ["/reserved-memory/memory@8bb00000"]
 reg = [0, 0x8bb00000, 0, 0x02500000]
 
-# ADSP FastRPC assigns the entire heap at probe and uses 32-bit DMA.
 ["/soc@0/remoteproc@17300000/glink-edge/fastrpc"]
 memory-region = { target = "/reserved-memory/adsp-rpc-remote-heap" }
 
@@ -55,7 +55,6 @@ size = [0, 0x00800000]
 ["/reserved-memory/memory@87800000"]
 reg = [0, 0x87800000, 0, 0x01400000]
 
-# The GMU controls CX/GX; the PHY and WCN PMU own the PCIe rails.
 ["/soc@0/gpu@3d00000"]
 "qcom,gmu" = { target = "/soc@0/gmu@3d6a000" }
 
@@ -85,6 +84,11 @@ phy-names = "usb2-phy"
 power-role = "sink"
 data-role = "device"
 pd-disable = []
+typec-power-opmode = "default"
+source-pdos = false
+sink-pdos = false
+op-sink-microwatt = false
+capabilities = { absent_child = true }
 
 ["/battery"]
 charge-full-design-microamp-hours = [4520000]

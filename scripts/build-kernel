@@ -20,14 +20,27 @@ check_kernel_source() {
 
 script=$(realpath -e -- "${BASH_SOURCE[0]}")
 project=${script%/*/*}
-# shellcheck source=scripts/lib/alioth
-source "$project/scripts/lib/alioth"
+source "$project/scripts/lib/config.sh"
+source "$project/scripts/dtc/environment.sh"
+source "$project/scripts/lib/publish.sh"
+source "$project/scripts/kernel/build-state.sh"
+source "$project/scripts/kconfig/profile.sh"
 
 [[ $# -eq 0 ]] || die "Usage: ${0##*/}"
 jobs=${JOBS:-16}
 [[ $jobs =~ ^[1-9][0-9]*$ ]] || die 'JOBS must be a positive integer'
 
 load_config
+select_kernel_profile
+case ${KCFLAGS-} in
+    *-mtune=*|*-mcpu=*|*-march=*) die 'Use KERNEL_CPU_TUNE instead of CPU or ISA flags in KCFLAGS' ;;
+esac
+if [[ $kernel_cpu_tune != generic ]]; then
+    export KCFLAGS="${KCFLAGS:+$KCFLAGS }-mtune=$kernel_cpu_tune"
+    for tool in llvm-modextract llvm-dis; do
+        command -v "$tool" >/dev/null || die "Required tuning tool missing: $tool"
+    done
+fi
 use_dtschema
 
 for tool in git flock gzip make clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy \
@@ -46,17 +59,13 @@ kernel_commit=$(git -C "$upstream" rev-parse --verify "$tag_ref^{commit}") ||
 [[ $kernel_commit == "$KERNEL_COMMIT" ]] ||
     die "$KERNEL_TAG resolves to $kernel_commit, expected $KERNEL_COMMIT"
 
-output=$project/out/$KERNEL_TAG
 kernel_source=$output/linux
 kbuild=$output/kbuild
 mkdir -p "$kbuild"
 
 build() {
     local started=$SECONDS
-    local dts_name=${KERNEL_DTB##*/}
-    local dts_file=$project/kernel/dts/${dts_name%.dtb}.dts
-    local dts_path=arch/arm64/boot/dts/${KERNEL_DTB%.dtb}.dts
-    local dtb image_size window kernel_release
+    local dtb schema image kernel_release
     local -a patches kbuild_make
 
     shopt -s nullglob
@@ -71,38 +80,40 @@ build() {
     if ((${#patches[@]})); then
         run git -C "$kernel_source" apply --index -- "${patches[@]}"
     fi
-    run install -Dm0644 "$dts_file" "$kernel_source/$dts_path"
-    run git -C "$kernel_source" add -- "$dts_path"
 
-    export ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION='-alioth'
+    export ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION="$kernel_localversion"
     export KCONFIG_CONFIG="$kbuild/.config"
-    printf 'Alioth Linux Stable %s, jobs %s\n' "$KERNEL_TAG" "$jobs"
+    printf 'Alioth Linux Stable %s, jobs %s, CPU tune %s\n' "$KERNEL_TAG" "$jobs" "$kernel_cpu_tune"
     run clang --version
     run ld.lld --version
     cd "$kernel_source"
     run env KCONFIG_WARN_UNKNOWN_SYMBOLS=1 KCONFIG_WERROR=1 \
-        scripts/kconfig/merge_config.sh -n -s -O "$kbuild" "$project/kernel/alioth.config"
+        scripts/kconfig/merge_config.sh -n -s -O "$kbuild" "${kernel_fragments[@]}"
     check_boot_builtins "$KCONFIG_CONFIG"
 
     kbuild_make=(make -C "$kernel_source" "O=$kbuild" "ARCH=$ARCH" "LLVM=$LLVM" "-j$jobs")
     if [[ ${CCACHE:-0} == 1 ]]; then
         kbuild_make+=("CC=ccache clang")
     fi
-    run "${kbuild_make[@]}" "$KERNEL_DTB"
-    run dt-mk-schema -j -o "$state_stage/processed-schema.json" "$kernel_source/Documentation/devicetree/bindings"
+    run "${kbuild_make[@]}" "$KERNEL_DTB" dt_binding_schemas
+    schema=$kbuild/Documentation/devicetree/bindings/processed-schema.json
     dtb=$kbuild/arch/arm64/boot/dts/$KERNEL_DTB
-    run python3 "$project/scripts/check-kernel-dtb" "$dtb" \
-        "$state_stage/processed-schema.json" "${KERNEL_DTB_COMPATIBLE[@]}" \
+    run python3 "$project/scripts/dtc/check-dtb" "$dtb" \
+        "$schema" "${KERNEL_DTB_COMPATIBLE[@]}" \
         --requirements "$project/$KERNEL_DTB_REQUIREMENTS" \
         --require-schema "${KERNEL_DTB_REQUIRED_SCHEMAS[@]}"
-    mv -T -- "$state_stage/processed-schema.json" "$output/processed-schema.json"
+    ln -sfnT --relative "$schema" "$output/processed-schema.json"
     run "${kbuild_make[@]}" Image modules
 
-    window=$((BOOT_RAMDISK_OFFSET - BOOT_KERNEL_OFFSET))
-    image_size=$(stat -c %s "$kbuild/arch/arm64/boot/Image")
-    printf 'Kernel bytes: raw=%s, ramdisk gap=%s\n' "$image_size" "$window"
-    ((image_size <= window)) ||
-        die "Kernel Image ($image_size bytes) exceeds ramdisk gap ($window bytes)"
+    if [[ $kernel_cpu_tune != generic ]]; then
+        llvm-modextract -n 0 -o - "$kbuild/init/main.o" | llvm-dis -o - - |
+            grep -F "\"tune-cpu\"=\"$kernel_cpu_tune\"" >/dev/null ||
+            die "Missing $kernel_cpu_tune tuning in init/main.o bitcode"
+    fi
+
+    image=$kbuild/arch/arm64/boot/Image
+    wrap_kernel_image "$image" > /dev/null
+    stat -c "Kernel bytes: raw=%s, ramdisk gap=$boot_window" "$image"
 
     kernel_release=$(< "$kbuild/include/config/kernel.release")
     module_stage=$(mktemp -d "$output/.modules.XXXXXX")
@@ -110,14 +121,8 @@ build() {
     [[ -f $module_stage/lib/modules/$kernel_release/modules.dep &&
         -s $module_stage/lib/modules/$kernel_release/modules.dep.bin ]] ||
         die "Missing module dependencies for $kernel_release"
-    # The build link points to the host-only Kbuild tree.
     rm -- "$module_stage/lib/modules/$kernel_release/build"
-    chmod 0755 "$module_stage"
-    if [[ -e $output/modules ]]; then
-        mv -T --exchange --no-copy -- "$module_stage" "$output/modules"
-    else
-        mv -T -- "$module_stage" "$output/modules"
-    fi
+    publish_directory "$module_stage" "$output/modules"
 
     printf 'Kernel release %s\n' "$kernel_release"
     printf 'Kbuild output %s\n' "$kbuild"
@@ -138,7 +143,6 @@ build_and_record() (
     flock 9
     inputs_hash=$(kernel_inputs_hash)
 
-    # An interrupted rebuild can leave a partially updated Kbuild tree.
     rm -f -- "$state"
     build 2>&1 | tee "$output/build.log"
     [[ $(kernel_inputs_hash) == "$inputs_hash" ]] || die 'Kernel inputs changed during the build'

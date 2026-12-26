@@ -29,7 +29,7 @@ jobs:
       - name: Install static analysis tools
         run: pacman -Syu --needed --noconfirm actionlint git lychee python ruff shellcheck systemd
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -39,13 +39,11 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          # Compare the PR merge tree or the complete push. Missing history requires a build.
           kernel=true
           if [[ $GITHUB_EVENT_NAME != workflow_dispatch && -n $BASE_SHA ]] &&
             git -c safe.directory="$PWD" diff --quiet "$BASE_SHA" HEAD -- \
-              alioth.conf kernel \
-              scripts/build-kernel scripts/prepare-dtschema scripts/check-kernel-dtb \
-              scripts/lib/alioth .github/workflows/ci.yml; then
+              alioth.conf kernel scripts/build-kernel scripts/kernel scripts/kconfig scripts/dtc \
+              scripts/boot/wrap-arm64-image scripts/lib .github/workflows/ci.yml; then
             kernel=false
           fi
           printf 'kernel=%s\n' "$kernel" >> "$GITHUB_OUTPUT"
@@ -71,7 +69,7 @@ jobs:
             bc ccache clang git gzip kmod lld llvm openssl python swig uv \
             2>&1 | tee "$RUNNER_TEMP/arch-tools.log"
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
 
@@ -88,7 +86,7 @@ jobs:
 
       - name: Restore Linux Stable bare cache
         id: linux-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: sources/linux
           key: linux-stable-${{ steps.meta.outputs.kernel_tag }}-${{ steps.meta.outputs.kernel_commit }}-bare-v2
@@ -121,20 +119,20 @@ jobs:
       - name: Save Linux Stable bare cache
         if: steps.linux-cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: sources/linux
           key: ${{ steps.linux-cache.outputs.cache-primary-key }}
 
       - name: Install Devicetree validation tools
-        run: ./scripts/prepare-dtschema 2>&1 | tee "$RUNNER_TEMP/dtschema.log"
+        run: ./scripts/dtc/prepare-schema 2>&1 | tee "$RUNNER_TEMP/dtschema.log"
 
       - name: Restore ccache
         id: ccache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: .ccache
-          key: ccache-v2-W${{ env.KBUILD_EXTRA_WARN }}-${{ steps.meta.outputs.kernel_commit }}-${{ steps.meta.outputs.clang_ver }}-${{ hashFiles('kernel/alioth.config', 'kernel/patches/**') }}
+          key: ccache-v2-W${{ env.KBUILD_EXTRA_WARN }}-${{ steps.meta.outputs.kernel_commit }}-${{ steps.meta.outputs.clang_ver }}-${{ hashFiles('kernel/arch/arm64/configs/*.config', 'kernel/patches/*.patch') }}
           restore-keys: |
             ccache-v2-W${{ env.KBUILD_EXTRA_WARN }}-${{ steps.meta.outputs.kernel_commit }}-${{ steps.meta.outputs.clang_ver }}-
 
@@ -177,14 +175,14 @@ jobs:
 
       - name: Save ccache
         if: ${{ success() && steps.ccache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: .ccache
           key: ${{ steps.ccache.outputs.cache-primary-key }}
 
       - name: Upload failure diagnostics
         if: ${{ failure() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: alioth-diagnostics
           path: |

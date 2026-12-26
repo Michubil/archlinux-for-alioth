@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+MAC_LINK=/etc/systemd/network/10-alioth-wlan.link
+mnt=""
+link_tmp=""
+
+cleanup() {
+    if [[ -n $mnt ]]; then
+        umount "$mnt" 2>/dev/null || true
+        rmdir "$mnt" 2>/dev/null || true
+    fi
+    if [[ -n $link_tmp ]]; then
+        rm -f -- "$link_tmp"
+    fi
+}
+trap cleanup EXIT
+
+persist_dev=""
+for uevent in /sys/class/block/*/uevent; do
+    [[ -f $uevent ]] || continue
+    while IFS= read -r field; do
+        [[ $field == PARTNAME=persist ]] || continue
+        node=${uevent%/uevent}
+        persist_dev=/dev/${node##*/}
+        break 2
+    done < "$uevent" || continue
+done
+if [[ ! -b $persist_dev ]]; then
+    printf '%s\n' 'alioth-provision-wlan: persist partition unavailable' >&2
+    exit 1
+fi
+
+mnt=$(mktemp -d /run/alioth-persist.XXXXXX)
+mount -t ext4 -o ro,noload,nodev,nosuid,noexec "$persist_dev" "$mnt"
+raw=$(sed -n 's/^wlan0=\([[:xdigit:]][02468aAcCeE][[:xdigit:]]\{10\}\)[[:space:]]*$/\1/p' "$mnt/wlan_mac.bin")
+umount "$mnt"
+rmdir "$mnt"
+mnt=""
+
+if (( ${#raw} != 12 )) || [[ $raw == 000000000000 ]]; then
+    printf '%s\n' 'alioth-provision-wlan: invalid factory WLAN address' >&2
+    exit 1
+fi
+raw=${raw,,}
+mac=${raw:0:2}:${raw:2:2}:${raw:4:2}:${raw:6:2}:${raw:8:2}:${raw:10:2}
+
+link_tmp=$(mktemp "$MAC_LINK.XXXXXX")
+printf '[Match]\nDriver=ath11k_pci\n\n[Link]\nMACAddress=%s\n' "$mac" > "$link_tmp"
+chmod 0644 "$link_tmp"
+mv -T -- "$link_tmp" "$MAC_LINK"
+link_tmp=""
+
+if [[ -e /sys/class/net/wlan0/address && $(< /sys/class/net/wlan0/address) != "$mac" ]]; then
+    ip link set dev wlan0 address "$mac"
+    if [[ $(< /sys/class/net/wlan0/address) != "$mac" ]]; then
+        printf '%s\n' 'Live WLAN MAC differs from the factory address' >&2
+        exit 1
+    fi
+fi

@@ -1,6 +1,6 @@
 # Redmi K40 handset observations
 
-These observations cover one China Redmi K40 (`M2012K11AC`, `alioth`, [firmware `OS1.0.3.0.TKHCNXM`](hardware.md)) from 2026-12-09 to 2026-12-24.
+These observations cover one China Redmi K40 (`M2012K11AC`, `alioth`, [firmware `OS1.0.3.0.TKHCNXM`](hardware.md)) from 2026-12-09 to 2026-12-26.
 For operating procedures see [system installation and recovery](../system.md) and [A/B updates](../slot-updates.md).
 
 ## Latest recorded boot
@@ -19,7 +19,7 @@ The previous module tree remained installed. This boot did not exercise the [A/B
 | Accelerators | Adreno exposed `renderD128` and Venus registered both video nodes. ADSP and CDSP ran with FastRPC nodes. The ADSP DMA warning recurred. Workloads and power transitions remain unverified on 7.4. |
 
 PM8150B logged `fuel gauge history unavailable: -34`. The 19-byte history cell starts at SDAM offset `0x80`.
-[Patch 0012](../../kernel/patches/0012-nvmem-qcom-spmi-sdam-match-register-offset-window.patch) corrects the provider's address window. Its effect on this handset remains unverified.
+[Patch 0005](../../kernel/patches/0005-nvmem-qcom-spmi-sdam-match-nvmem-size-to-raw-register-offsets.patch) corrects the provider's address window. Its effect on this handset remains unverified.
 
 ## Device and storage
 
@@ -90,7 +90,7 @@ After restart, DWC3 ran on CPU4 and UFS interrupts stayed on CPU0. Both payloads
 Only `1d84000.ufshc` occupied its IOMMU group. With 1 MiB blocks, a single direct reader improved from 31.11 MiB/s under strict DMA to 179.20–182.65 MiB/s after reboot with DMA-FQ.
 The WriteBooster buffer reported its full allocation. Additional DDR bandwidth requests gave no sustained benefit.
 
-At a 37.5 MHz minimum, short reads could stay in G1. The [300 MHz minimum](../../rootfs/overlay/etc/udev/rules.d/80-alioth-ufs.rules) kept the link at HS-G4.
+At a 37.5 MHz minimum, short reads could stay in G1. The [300 MHz minimum](../../rootfs/overlay/usr/lib/udev/rules.d/80-alioth-ufs.rules) kept the link at HS-G4.
 Three CPU7 passes with 128 KiB blocks measured 66.38–128.14 MiB/s at the lower minimum and 127.13–128.42 MiB/s at 300 MHz.
 A later reboot still produced an 83.82 MiB/s first pass at G4. Reading 4 GiB in 1 MiB blocks changed little (160.29 to 163.21 MiB/s).
 
@@ -101,6 +101,8 @@ Active power cost and sustained write throughput remain unmeasured.
 
 CPU7 ran at a median 3.1872 GHz alone for 20 seconds and 2.8416 GHz with all eight CPUs busy for 30 seconds.
 The all-core run peaked at 81.0 °C on the CPU and 37.8 °C on the board. With USB input limited to 500 mA, median battery current was −1.241 A.
+
+On December 26 at 17:26:30 UTC+8, with PD disabled in the board source, three samples three seconds apart showed a 1.5 A SMB5 input limit and TCPM reporting 5 V and 0 A. The battery was full at 4.397 V and 23 °C; net current was −0.488, −2.441 and −0.976 mA. No load was applied for this observation. Neither actual USB input power nor sustained all-core power balance was measured.
 
 The CPU board, quiet board, USB connector, charger and Wi-Fi thermistors returned live readings.
 Wi-Fi used PM8150L channel `0x52` with GPIO5 in high impedance. The unpopulated XO input returned −40 °C.

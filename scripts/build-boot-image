@@ -4,8 +4,13 @@ export LC_ALL=C
 
 script=$(realpath -e -- "${BASH_SOURCE[0]}")
 project=${script%/*/*}
-# shellcheck source=scripts/lib/alioth
-source "$project/scripts/lib/alioth"
+source "$project/scripts/lib/config.sh"
+source "$project/scripts/boot/userspace.sh"
+source "$project/scripts/lib/publish.sh"
+source "$project/scripts/kernel/build-state.sh"
+source "$project/scripts/kconfig/profile.sh"
+source "$project/scripts/boot/cmdline.sh"
+source "$project/scripts/rootfs/stage-files.sh"
 
 [[ $# == 0 || ( $# == 2 && $1 == --slot && $2 =~ ^[ab]$ ) ]] ||
     die "Usage: ${0##*/} [--slot a|b]"
@@ -40,7 +45,6 @@ install_initramfs() {
     done
 }
 
-# The upstream generator looks up scripts/gen_init_cpio relative to Kbuild.
 generate_initramfs() (
     local build_dir=$1 archive=$2
     shift 2
@@ -52,19 +56,17 @@ generate_initramfs() (
 
 pack_kernel_payload() {
     local image=$1 dtb=$2 payload=$3
-    local window=$((BOOT_RAMDISK_OFFSET - BOOT_KERNEL_OFFSET))
     local raw_size gzip_size payload_size
     raw_size=$(stat -c %s "$image")
-    python3 "$project/scripts/wrap-arm64-image" "$image" "$BOOT_KERNEL_OFFSET" "$window" |
-        gzip -n -9 -c > "$payload" || die 'Could not wrap the arm64 Image'
+    wrap_kernel_image "$image" | gzip -n -9 -c > "$payload" || die 'Could not wrap the arm64 Image'
     gzip_size=$(stat -c %s "$payload")
     cat "$dtb" >> "$payload"
     payload_size=$(stat -c %s "$payload")
     printf 'Kernel bytes: raw=%s, gzip=%s, gzip+dtb=%s, ramdisk gap=%s\n' \
-        "$raw_size" "$gzip_size" "$payload_size" "$window"
+        "$raw_size" "$gzip_size" "$payload_size" "$boot_window"
     printf 'Appended DTB starts at byte %s of the kernel payload\n' "$gzip_size"
-    ((raw_size <= window && payload_size <= window)) ||
-        die "Kernel (raw=$raw_size, gz+dtb=$payload_size) exceeds ramdisk gap ($window bytes)"
+    ((payload_size <= boot_window)) ||
+        die "Kernel payload ($payload_size bytes) exceeds ramdisk gap ($boot_window bytes)"
 }
 
 stage_update() {
@@ -72,9 +74,9 @@ stage_update() {
     install -d "$bundle/modules"
     ln "$stage/boot.img" "$bundle/boot.img"
     cp -a -- "$output/modules/lib/modules/$kernel_release" "$bundle/modules/"
-    install -m755 -t "$bundle" "$project/scripts/stage-alioth-slot" \
-        "$project/tools/alioth-"{mark-slot-successful,write-boot}
-    install -m644 -t "$bundle" "$project/rootfs/overlay/etc/systemd/system/alioth-trial."{timer,service}
+    install -m755 -t "$bundle" "$project/scripts/slots/stage-slot" \
+        "$project/rootfs/overlay/usr/lib/alioth/alioth-"{mark-slot-successful,write-boot}
+    install -m644 -t "$bundle" "$project/rootfs/overlay/usr/lib/systemd/system/alioth-trial."{timer,service}
 }
 
 assemble_boot_image() {
@@ -84,7 +86,7 @@ assemble_boot_image() {
     local firmware=$root/lib/firmware
     local image=$kbuild/arch/arm64/boot/Image
     local dtb=$kbuild/arch/arm64/boot/dts/$KERNEL_DTB
-    local image_size compatible kernel_addr
+    local compatible
 
     printf 'Alioth Linux %s\n' "$kernel_release"
     install_busybox "$root" "$tools"
@@ -102,12 +104,7 @@ assemble_boot_image() {
         --tags_offset "$BOOT_TAGS_OFFSET" --cmdline "$cmdline" \
         --kernel "$stage/Image.gz-dtb" --ramdisk "$stage/initramfs.cpio.gz" -o "$stage/boot.img"
 
-    image_size=$(stat -c %s "$stage/boot.img")
-    ((image_size > 0 && image_size <= BOOT_MAX_BYTES && image_size % BOOT_PAGE_SIZE == 0)) ||
-        die "Boot image size or alignment is invalid: $image_size bytes"
-    # Android v0: kernel_addr follows the eight-byte magic and kernel_size.
-    kernel_addr=$(od -An -j12 -N4 -tu4 --endian=little "$stage/boot.img")
-    ((kernel_addr == BOOT_BASE + BOOT_KERNEL_OFFSET)) || die 'Unexpected kernel address in boot.img'
+    run python3 "$project/scripts/slots/stage-slot" check-image "$stage/boot.img" "$cmdline" "${@:3}"
     run unpack_bootimg --boot_img "$stage/boot.img" --out "$stage/unpacked"
     cmp "$stage/Image.gz-dtb" "$stage/unpacked/kernel"
     cmp "$stage/initramfs.cpio.gz" "$stage/unpacked/ramdisk"
@@ -124,37 +121,31 @@ assemble_boot_image() {
 }
 
 pack_boot_image() {
-    local cmdline slot=${1:-} destination=$output/boot-image
+    local cmdline slot=${2:-} destination=$output/boot-image
     cmdline=$(boot_cmdline "$slot" "$kernel_release")
     if [[ -n $slot ]]; then
         destination+="-$slot"
     fi
-    local userspace_cache=$project/out/toolchain/alpine-v3.25
     local tools=$userspace_cache/aarch64/files
     local tool
     for tool in mkbootimg unpack_bootimg gzip cpio readelf fdtget python3; do
         command -v "$tool" >/dev/null || die "Required build tool missing: $tool"
     done
-    [[ -f $userspace_cache/.prepare.lock ]] || die 'Run scripts/prepare-initramfs-userspace first'
+    [[ -f $userspace_cache/.prepare.lock ]] || die 'Run scripts/boot/prepare-userspace first'
     exec 8<"$userspace_cache/.prepare.lock"
     flock -s 8
     [[ -s $tools/bin/busybox.static && -s $tools/packages.txt ]] ||
-        die 'Run scripts/prepare-initramfs-userspace first'
+        die 'Run scripts/boot/prepare-userspace first'
 
     stage=$(mktemp -d "$output/.boot-image.XXXXXX")
     trap 'rm -rf -- "$stage"' EXIT
-    assemble_boot_image "$cmdline" "$tools" 2>&1 | tee "$stage/build.log"
+    assemble_boot_image "$cmdline" "$tools" "$@" 2>&1 | tee "$stage/build.log"
     if [[ -n $slot ]]; then
         stage_update
     fi
-    chmod 0755 "$stage"
-    if [[ -e $destination ]]; then
-        mv -T --exchange --no-copy -- "$stage" "$destination"
-    else
-        mv -T -- "$stage" "$destination"
-    fi
+    publish_directory "$stage" "$destination"
     printf 'Boot image at %s\n' "$destination/boot.img"
 }
 
 prepare_image_build
-pack_boot_image "${2:-}"
+pack_boot_image "$@"

@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script=$(realpath -e -- "${BASH_SOURCE[0]}")
+project=${script%/*/*/*}
+source "$project/scripts/lib/config.sh"
+source "$project/scripts/boot/userspace.sh"
+source "$project/scripts/lib/publish.sh"
+
+keys=/usr/share/apk/keys/aarch64
+repo=https://dl-cdn.alpinelinux.org/alpine/$alpine_branch/main
+command -v apk >/dev/null || die 'Install extra/apk-tools'
+[[ -d $keys ]] || die 'Install extra/alpine-keyring'
+
+cache=$userspace_cache/aarch64
+packages=$cache/packages/busybox-static
+mkdir -p "$packages"
+exec 9>"$userspace_cache/.prepare.lock"
+flock 9
+
+apk --arch aarch64 --keys-dir "$keys" --repositories-file /dev/null --repository "$repo" \
+    --no-cache --purge fetch --output "$packages" busybox-static
+busybox=("$packages"/busybox-static-*.apk)
+[[ ${#busybox[@]} == 1 && -s ${busybox[0]} ]] || die 'Expected one busybox-static package'
+apk --keys-dir "$keys" verify "${busybox[0]}"
+
+stage=$(mktemp -d "$cache/.files.XXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+bsdtar -xf "${busybox[0]}" -C "$stage" bin/busybox.static
+basename "${busybox[0]}" .apk > "$stage/packages.txt"
+publish_directory "$stage" "$cache/files"
+printf 'AArch64 userspace at %s\n' "$cache/files"

@@ -1,0 +1,34 @@
+#!/bin/bash
+set -eu
+
+state=/var/lib/alioth-rtc/sample
+rtc=/sys/class/rtc/rtc0
+[[ -r $rtc/raw_seconds ]] || exit 0
+read -r counter < "$rtc/raw_seconds"
+now=$EPOCHSECONDS
+
+case ${1:-} in
+    save)
+        [[ -e /run/systemd/timesync/synchronized ]] || exit 0
+        mkdir -p -- "${state%/*}"
+        tmp=$(mktemp "${state}.XXXXXX")
+        trap 'rm -f -- "$tmp"' EXIT
+        printf '%s %s\n' "$counter" "$now" > "$tmp"
+        mv -fT -- "$tmp" "$state"
+        ;;
+    restore)
+        [[ -r $state ]] || exit 0
+        read -r previous utc < "$state" || exit 0
+        [[ $previous =~ ^(0|[1-9][0-9]{0,9})$ && $utc =~ ^[1-9][0-9]{9}$ ]] || exit 0
+        elapsed=$((counter - previous))
+        (( elapsed >= 0 && elapsed <= 366 * 86400 )) || exit 0
+        estimate=$((utc + elapsed))
+        (( estimate <= 4294967295 )) || exit 0
+        if (( estimate > now )); then
+            date -u --set="@$estimate"
+        fi
+        ;;
+    *) exit 2 ;;
+esac
+
+hwclock --rtc=/dev/rtc0 --systohc --utc --noadjfile

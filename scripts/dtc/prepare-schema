@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script=$(realpath -e -- "${BASH_SOURCE[0]}")
+project=${script%/*/*/*}
+source "$project/scripts/dtc/environment.sh"
+
+use_dtschema
+if [[ ! -x $dtschema_venv/bin/python3 ]]; then
+    uv venv --python /usr/bin/python3 "$dtschema_venv"
+fi
+uv pip install --python "$dtschema_venv/bin/python3" dtschema==2026.9

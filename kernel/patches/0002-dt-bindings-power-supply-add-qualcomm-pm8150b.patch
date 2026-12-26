@@ -1,0 +1,115 @@
+Subject: [PATCH 2/9] dt-bindings: power: supply: Add Qualcomm PM8150B
+
+Describe the SMB5 charger and Gen4 fuel gauge peripherals and their
+interrupts on the PM8150B SPMI bus.
+
+---
+diff --git a/Documentation/devicetree/bindings/mfd/qcom,spmi-pmic.yaml b/Documentation/devicetree/bindings/mfd/qcom,spmi-pmic.yaml
+--- a/Documentation/devicetree/bindings/mfd/qcom,spmi-pmic.yaml
++++ b/Documentation/devicetree/bindings/mfd/qcom,spmi-pmic.yaml
+@@ -151,15 +151,17 @@
+ 
+   "^battery@[0-9a-f]+$":
+     type: object
+     oneOf:
+       - $ref: /schemas/power/supply/qcom,pm8916-bms-vm.yaml#
++      - $ref: /schemas/power/supply/qcom,pm8150b-power.yaml#
+ 
+   "^charger@[0-9a-f]+$":
+     type: object
+     oneOf:
+       - $ref: /schemas/power/supply/qcom,pm8916-lbc.yaml#
+       - $ref: /schemas/power/supply/qcom,pm8941-charger.yaml#
+       - $ref: /schemas/power/supply/qcom,pm8941-coincell.yaml#
+       - $ref: /schemas/power/supply/qcom,pmi8998-charger.yaml#
++      - $ref: /schemas/power/supply/qcom,pm8150b-power.yaml#
+ 
+   "gpio@[0-9a-f]+$":
+diff --git a/Documentation/devicetree/bindings/power/supply/qcom,pm8150b-power.yaml b/Documentation/devicetree/bindings/power/supply/qcom,pm8150b-power.yaml
+new file mode 100644
+--- /dev/null
++++ b/Documentation/devicetree/bindings/power/supply/qcom,pm8150b-power.yaml
+@@ -0,0 +1,83 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/power/supply/qcom,pm8150b-power.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Qualcomm PM8150B SMB5 charger and Gen4 fuel gauge
++
++maintainers:
++  - Linux Power Management <linux-pm@vger.kernel.org>
++
++description: |
++  The PM8150B integrates an SMB5 charger and a separate fuel gauge. The
++  charger register layout starts at the charger peripheral and includes
++  the adjacent DCDC and USB input banks. The fuel gauge uses separate
++  SoC, battery information and RRADC peripheral banks.
++
++properties:
++  compatible:
++    enum:
++      - qcom,pm8150b-charger
++      - qcom,pm8150b-fg
++
++  reg:
++    minItems: 1
++    maxItems: 3
++
++  reg-names:
++    items:
++      - const: soc
++      - const: battery-info
++      - const: rradc
++
++  interrupts:
++    minItems: 2
++    maxItems: 3
++
++  interrupt-names:
++    minItems: 2
++    maxItems: 3
++
++  power-supplies:
++    maxItems: 1
++
++required:
++  - compatible
++  - reg
++  - interrupts
++  - interrupt-names
++
++allOf:
++  - $ref: power-supply.yaml#
++  - if:
++      properties:
++        compatible:
++          const: qcom,pm8150b-charger
++    then:
++      properties:
++        reg:
++          maxItems: 1
++        reg-names: false
++        interrupts:
++          maxItems: 2
++        interrupt-names:
++          items:
++            - const: usbin-plugin
++            - const: chg-state-change
++        power-supplies: false
++    else:
++      properties:
++        reg:
++          minItems: 3
++        interrupts:
++          minItems: 3
++        interrupt-names:
++          items:
++            - const: soc-ready
++            - const: msoc-delta
++            - const: batt-missing
++      required:
++        - reg-names
++
++additionalProperties: false

@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PART_SIZE=$((0xC000000))
+
+log() { printf 'alioth-write-boot: %s\n' "$*" >&2; }
+die() { log "$*"; exit 1; }
+
+IMG=""
+SLOT=""
+YES=0
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --slot) SLOT=${2:-}; shift ;;
+        --yes) YES=1 ;;
+        -*) die "Unknown option: $1" ;;
+        *) [[ -z $IMG ]] || die "Expected a single boot image"; IMG=$1 ;;
+    esac
+    shift
+done
+
+[[ -n $IMG && -n $SLOT ]] || die "Usage: ${0##*/} <boot.img> --slot <_a|_b> [--yes]"
+[[ $EUID -eq 0 ]] || die "Root privileges required"
+[[ -f $IMG ]] || die "Missing image: $IMG"
+
+case "$SLOT" in
+    _a|_b) ;;
+    *) die "Slot must be _a or _b, got '$SLOT'" ;;
+esac
+
+magic=$(head -c 8 "$IMG")
+[[ $magic == "ANDROID!" ]] || die "$IMG does not start with 'ANDROID!'"
+
+size=$(stat -Lc %s "$IMG")
+((size > 0 && size <= PART_SIZE)) || die "Image size $size is outside (0, $PART_SIZE]"
+
+exec 9>/run/alioth-gpt.lock
+flock 9
+active_slot=$(/usr/lib/alioth/alioth-mark-slot-successful --print-active)
+[[ $active_slot == _a || $active_slot == _b ]] || die "Invalid active slot suffix"
+[[ $SLOT != "$active_slot" ]] || die "Refusing to flash the active slot (boot$active_slot)"
+
+dev="/dev/disk/by-partlabel/boot$SLOT"
+[[ -b $dev ]] || die "$dev is not a block device"
+real=$(readlink -f "$dev")
+label=$(lsblk -dnro PARTLABEL "$real")
+[[ $label == "boot$SLOT" ]] || die "$dev -> $real has PARTLABEL '$label', expected boot$SLOT"
+
+part_bytes=$(blockdev --getsize64 "$real")
+((part_bytes == PART_SIZE)) || die "Unexpected partition size for $real ($part_bytes bytes)"
+
+want=$(sha256sum < "$IMG")
+want=${want%% *}
+log "$IMG ($size bytes, sha256 ${want:0:12}) -> $real (boot$SLOT, $part_bytes bytes)"
+
+if [[ $YES -ne 1 ]]; then
+    [[ -t 0 ]] || die "Non-interactive run requires --yes"
+    printf 'alioth-write-boot: type WRITE to flash boot%s: ' "$SLOT" >&2
+    read -r confirm
+    [[ $confirm == WRITE ]] || die "Aborted"
+fi
+
+dd if="$IMG" of="$real" bs=1M conv=fsync status=none
+blockdev --flushbufs "$real"
+
+got=$(dd if="$real" bs=1M iflag=count_bytes count="$size" status=none | sha256sum)
+got=${got%% *}
+[[ $got == "$want" ]] ||
+    die "Read-back mismatch: wrote ${want:0:12}, read ${got:0:12} — DO NOT REBOOT"
+
+log "Read-back verified (sha256 ${got:0:12}) on boot$SLOT."

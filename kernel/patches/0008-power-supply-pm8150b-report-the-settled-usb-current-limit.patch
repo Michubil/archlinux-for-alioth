@@ -1,0 +1,53 @@
+Subject: [PATCH 8/9] power: supply: pm8150b: Report the settled USB current limit
+
+The configured input limit can differ from the result of automatic
+input current limiting. Expose the result through CURRENT_MAX once
+the USB path is active and the measurement is complete.
+
+---
+diff --git a/drivers/power/supply/qcom-pm8150b-power.c b/drivers/power/supply/qcom-pm8150b-power.c
+--- a/drivers/power/supply/qcom-pm8150b-power.c
++++ b/drivers/power/supply/qcom-pm8150b-power.c
+@@ -25,6 +25,9 @@
+ #define SMB5_BAT_COLD			BIT(2)
+ #define SMB5_FCC_CFG			0x61
+ #define SMB5_FLOAT_VOLTAGE_CFG		0x70
++#define SMB5_AICL_ICL_STATUS		0x108
++#define SMB5_AICL_STATUS		0x10a
++#define SMB5_AICL_DONE			BIT(0)
+ #define SMB5_POWER_PATH_STATUS		0x10b
+ #define SMB5_USB_ACTIVE			BIT(4)
+ #define SMB5_INPUT_VALID		BIT(0)
+@@ -68,6 +71,7 @@ static const enum power_supply_property smb5_properties[] = {
+ 	POWER_SUPPLY_PROP_ONLINE,
+ 	POWER_SUPPLY_PROP_STATUS,
+ 	POWER_SUPPLY_PROP_HEALTH,
++	POWER_SUPPLY_PROP_CURRENT_MAX,
+ 	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
+ 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
+ 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE,
+@@ -154,12 +158,24 @@ static int smb5_get_property(struct power_supply *psy,
+ 		return ret;
+ 	case POWER_SUPPLY_PROP_ONLINE:
+ 	case POWER_SUPPLY_PROP_STATUS:
++	case POWER_SUPPLY_PROP_CURRENT_MAX:
+ 		ret = regmap_read(power->regmap, base + SMB5_POWER_PATH_STATUS, &raw);
+ 		if (ret)
+ 			return ret;
+ 
+ 		online = (raw & SMB5_USB_ACTIVE) && (raw & SMB5_INPUT_VALID);
++		if (property == POWER_SUPPLY_PROP_CURRENT_MAX) {
++			if (!online)
++				return -ENODATA;
++			ret = regmap_read(power->regmap, base + SMB5_AICL_STATUS, &raw);
++			if (ret || !(raw & SMB5_AICL_DONE))
++				return ret ?: -ENODATA;
++			ret = regmap_read(power->regmap, base + SMB5_AICL_ICL_STATUS, &raw);
++			if (!ret)
++				value->intval = raw * 50000;
++			return ret;
++		}
+ 		if (property == POWER_SUPPLY_PROP_STATUS)
+ 			return smb5_get_status(power, online, &value->intval);
+ 		value->intval = online;
+ 		return 0;

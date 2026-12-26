@@ -30,7 +30,7 @@ Evidence comes from MiCode Android R and China HyperOS `OS1.0.3.0.TKHCNXM`. MiCo
 | Continuous splash | `0x9c000000` | `0x02300000` |
 | Display dump | `0xb0400000` | `0x01000000` |
 
-Use decoded `reg` tuples even when a stock node's name has a different unit address. The merged stock FDT leaves `/memory/reg` zeroed and omits Ramoops. The target’s live Android FDT confirms 22 fixed reservations. The [Alioth DTS](../../kernel/dts/sm8250-xiaomi-alioth.dts) adds a 1 MiB Ramoops reservation at `0xb0000000`. Mainline `/proc/iomem` confirmed the reservation. [Warm restart preserved both kernel and console logs](target-unit.md#boot-and-recovery). · [Community DTS reference](https://github.com/xmkxabc/steamosforalioth/blob/febf41c9c6fccad3f348bd224c47aad93f324709/external-and-mods/kernel-sm8250/dts/sm8250-xiaomi-alioth.dts)
+Use decoded `reg` tuples even when a stock node's name has a different unit address. The merged stock FDT leaves `/memory/reg` zeroed and omits Ramoops. The target’s live Android FDT confirms 22 fixed reservations. The [Alioth DTS](../../kernel/patches/0009-arm64-dts-qcom-add-xiaomi-redmi-k40-alioth.patch) adds a 1 MiB Ramoops reservation at `0xb0000000`. Mainline `/proc/iomem` confirmed the reservation. [Warm restart preserved both kernel and console logs](target-unit.md#boot-and-recovery). · [Community DTS reference](https://github.com/xmkxabc/steamosforalioth/blob/febf41c9c6fccad3f348bd224c47aad93f324709/external-and-mods/kernel-sm8250/dts/sm8250-xiaomi-alioth.dts)
 
 ## Android boot image and board selection
 

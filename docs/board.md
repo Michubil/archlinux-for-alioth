@@ -1,18 +1,22 @@
 # Redmi K40 board support
 
-The kernel build compiles the [Alioth DTS](../kernel/dts/sm8250-xiaomi-alioth.dts) and [board patches](../kernel/patches/) against the [pinned Linux Stable release](../alioth.conf), and validates the device tree against [DTB requirements](../kernel/dtb-requirements.toml).
+The kernel build applies the [board patches](../kernel/patches/) against the [pinned Linux Stable release](../alioth.conf) and validates the resulting device tree against [DTB requirements](../kernel/dtb-requirements.toml). [0009](../kernel/patches/0009-arm64-dts-qcom-add-xiaomi-redmi-k40-alioth.patch) adds the Alioth DTS together with its Makefile entry, so the series applies to the unmodified release.
 
 ## Local kernel patches
 
-The [Linux 7.4 review](research/sources.md#linux-74-on-alioth) tracks upstream support for Alioth. Keep local changes for missing board support or a failure demonstrated on Alioth. Recheck these gaps when changing the kernel pin.
+The [Linux 7.4 review](research/sources.md#linux-74-on-alioth) tracks upstream support for Alioth. Keep local changes for missing board support or a failure demonstrated on Alioth. Recheck these gaps when changing the kernel pin. Patch files are named after their `Subject:` lines in lowercase, following `git format-patch`.
 
 | Patch | Board requirement |
 | --- | --- |
-| [0001](../kernel/patches/0001-arm64-dts-qcom-register-xiaomi-alioth.patch) | Register the Alioth compatible and DTB target. |
-| [0002](../kernel/patches/0002-power-supply-add-pm8150b-telemetry.patch) | Read PM8150B SMB5 charger and Gen4 fuel gauge data without changing firmware charge settings. |
-| [0007](../kernel/patches/0007-rtc-pm8xxx-keep-alioth-epoch-in-memory.patch) | Apply a [volatile UTC offset](system.md#offline-clock-recovery) while preserving the shared PM8150 counter. |
-| [0011](../kernel/patches/0011-power-supply-pm8150b-battery-monitoring.patch) | Extend 0002 with [battery monitoring](server-hardware.md#power-supply-interfaces) and read-only firmware history. See the [battery readings](research/target-unit.md#latest-recorded-boot). |
-| [0012](../kernel/patches/0012-nvmem-qcom-spmi-sdam-match-register-offset-window.patch) | Register the full SPMI peripheral offset window in `qcom-spmi-sdam` so Linux 7.4 `nvmem` range checks do not reject valid SDAM cells above `sdam->size`. |
+| [0001](../kernel/patches/0001-dt-bindings-arm-qcom-add-xiaomi-alioth.patch) | Describe the Alioth compatible with its SM8250 fallback. |
+| [0002](../kernel/patches/0002-dt-bindings-power-supply-add-qualcomm-pm8150b.patch) | Describe the PM8150B charger and Gen4 fuel gauge. |
+| [0003](../kernel/patches/0003-power-supply-report-pm8150b-charger-and-fuel-gauge-telemetry.patch) | Read charger and fuel gauge data without changing firmware settings. |
+| [0004](../kernel/patches/0004-rtc-pm8xxx-keep-the-alioth-epoch-correction-in-memory.patch) | Apply a [volatile UTC offset](system.md#offline-clock-recovery) while preserving the shared PM8150 counter. |
+| [0005](../kernel/patches/0005-nvmem-qcom-spmi-sdam-match-nvmem-size-to-raw-register-offsets.patch) | Expose the full SDAM register window for cells such as `fg-history@80`. |
+| [0006](../kernel/patches/0006-dt-bindings-power-supply-pm8150b-describe-battery-history.patch) | Describe the monitored battery and firmware history cell. |
+| [0007](../kernel/patches/0007-power-supply-pm8150b-report-battery-health-and-history.patch) | Report [battery health and firmware history](server-hardware.md#power-supply-interfaces). |
+| [0008](../kernel/patches/0008-power-supply-pm8150b-report-the-settled-usb-current-limit.patch) | Report the settled SMB5 input limit independently of the configured limit and TCPM contract. |
+| [0009](../kernel/patches/0009-arm64-dts-qcom-add-xiaomi-redmi-k40-alioth.patch) | Add the Alioth DTS and register its DTB target in the Qualcomm Makefile. |
 
 ## Board integration
 

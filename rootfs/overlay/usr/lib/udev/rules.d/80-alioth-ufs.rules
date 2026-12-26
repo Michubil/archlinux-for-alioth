@@ -1,0 +1,3 @@
+ACTION=="add|bind", SUBSYSTEM=="platform", KERNEL=="1d84000.ufshc", DRIVER=="ufshcd-qcom", ATTR{iommu_group/type}=="DMA", ATTR{iommu_group/type}="DMA-FQ"
+
+ACTION=="add", SUBSYSTEM=="devfreq", KERNEL=="1d84000.ufshc", ATTR{min_freq}="300000000"

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Run from the repository root. No kernel checkout or firmware blobs are needed.
 set -euo pipefail
 
 project=$PWD
-# shellcheck source=scripts/lib/alioth
-source "$project/scripts/lib/alioth"
+source "$project/scripts/lib/config.sh"
+source "$project/scripts/boot/cmdline.sh"
+source "$project/scripts/rootfs/stage-files.sh"
 
 [[ $# == 0 ]] || die "Usage: ${0##*/}"
 export PATH="$PATH:$project/out/toolchain/checks/bin"
@@ -36,9 +36,14 @@ done
 
 python_files=()
 shell_files=()
-for file in scripts/* tools/* initramfs/init; do
-    [[ -f $file ]] || continue
-    [[ $file != scripts/* || -x $file ]] || die "Missing executable bit: $file"
+shopt -s globstar
+for file in scripts/** rootfs/overlay/usr/lib/alioth/* initramfs/init; do
+    [[ -f $file && $file != */__pycache__/* ]] || continue
+    if [[ $file == scripts/*.sh ]]; then
+        bash -n "$file"
+        continue
+    fi
+    [[ -x $file ]] || die "Missing executable bit: $file"
     IFS= read -r interpreter < "$file" || die "Cannot read interpreter in $file"
     case $interpreter in
         '#!/usr/bin/env bash'|'#!/bin/bash') bash -n "$file" ;;
@@ -52,20 +57,17 @@ for file in scripts/* tools/* initramfs/init; do
     shell_files+=("$file")
 done
 
-python_files+=(scripts/tests)
+python_files+=(tests)
 ruff check --isolated --no-cache --target-version py314 \
     --select E4,E7,E9,F,I,B,UP,PLE,RET,RUF "${python_files[@]}"
 
-# Analyze sourced libraries with the variables supplied by each entry point.
-for file in scripts/lib/* alioth.conf; do
-    bash -n "$file"
-done
+bash -n alioth.conf
 shellcheck -x -a -P "$project" --severity=info "${shell_files[@]}"
 
-units=("$unit_root"/etc/systemd/system/*.{service,timer})
+units=("$unit_root"/usr/lib/systemd/system/*.{service,timer,path})
 install -Dm644 -t "$unit_root/usr/lib/systemd/system" /usr/lib/systemd/system/*.target
 systemctl --root="$unit_root" --no-reload --quiet enable "${ROOTFS_SERVICES[@]}"
 systemd-analyze verify --root="$unit_root" --man=no --generators=no --recursive-errors=no \
     "${units[@]##*/}"
 
-python3 -B -m unittest discover -s scripts/tests
+python3 -B -m unittest discover -s tests

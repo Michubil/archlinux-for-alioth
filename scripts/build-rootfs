@@ -1,17 +1,14 @@
 #!/usr/bin/env bash
-# Build a native AArch64 Arch Linux ARM Btrfs rootfs image.
-# Requires root privileges (sudo) for loop mount, btrfs subvolumes, and root ownership.
-#
-# Usage:
-#   sudo scripts/build-rootfs --ssh-key PUBKEY [--wifi-psk FILE]
-#       [--tarball PATH] [--size-mib 4096] [--hostname NAME]
 set -euo pipefail
 export LC_ALL=C
 
 script=$(realpath -e -- "${BASH_SOURCE[0]}")
 project=${script%/*/*}
-# shellcheck source=scripts/lib/alioth
-source "$project/scripts/lib/alioth"
+source "$project/scripts/lib/config.sh"
+source "$project/scripts/kernel/build-state.sh"
+source "$project/scripts/kconfig/profile.sh"
+source "$project/scripts/rootfs/stage-files.sh"
+source "$project/scripts/rootfs/ssh-key.sh"
 
 usage() {
     die "Usage: ${0##*/} --ssh-key PUBKEY [--wifi-psk FILE] [--tarball PATH] [--size-mib N] [--hostname NAME]"
@@ -62,7 +59,6 @@ alarm_mirror=${ALARM_MIRROR_URL:-https://fl.us.mirror.archlinuxarm.org/os}
 if [[ -z $tarball ]]; then
     mkdir -p "$alarm_cache"
     tarball=$alarm_cache/ArchLinuxARM-aarch64-latest.tar.gz
-    # All kernel releases share this download cache.
     exec 8>"$alarm_cache/.download.lock"
     flock 8
     if [[ ! -s $tarball ]]; then
@@ -101,7 +97,6 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir "$mnt" "$top_mnt"
-# The published image can contain a Wi-Fi PSK and other host credentials.
 (umask 077 && truncate -s "${size_mib}M" "$img")
 mkfs.btrfs -q -s "$ROOTFS_SECTOR_SIZE" -L arch-alioth \
     --data single --metadata dup --features no-holes,free-space-tree,block-group-tree "$img"
@@ -123,41 +118,31 @@ printf 'Extracting Arch Linux ARM into %s...\n' "$mnt"
 bsdtar -xpf "$tarball" -C "$mnt"
 
 printf 'Installing required server packages inside AArch64 chroot...\n'
-# Replace any absolute symlink in the tarball before writing the build host's DNS.
 cp -L --remove-destination /etc/resolv.conf "$mnt/etc/resolv.conf"
 mount --bind /dev "$mnt/dev"
 mount --bind /dev/pts "$mnt/dev/pts"
 mount -t proc proc "$mnt/proc"
 mount -t sysfs sysfs "$mnt/sys"
 mount -t tmpfs tmpfs "$mnt/run"
-# Keep the release lock in the builder, outside package hooks and their daemons.
 chroot "$mnt" /bin/bash -euo pipefail -s 9<&- <<'CHROOT'
     pacman-key --init
     pacman-key --populate archlinuxarm
-    # Remove stock kernel and firmware before upgrading so generic ath11k
-    # board-2.bin never shadows K11A board.bin and unused packages do not bloat the image.
-    for package in linux-aarch64 linux-aarch64-headers linux-firmware linux-firmware-atheros; do
-        if pacman -Qqt "$package" >/dev/null 2>&1; then
-            pacman -Rs --noconfirm "$package"
-        fi
-    done
+    remove_unused() {
+        local package
+        for package in "$@"; do
+            if pacman -Qqt "$package" >/dev/null 2>&1; then
+                pacman -Rs --noconfirm "$package"
+            fi
+        done
+    }
+    remove_unused linux-aarch64 linux-aarch64-headers linux-firmware linux-firmware-atheros
     pacman -Syu --noconfirm --needed btrfs-progs iwd iw python openssh docker docker-compose nano zram-generator
-    # Use networkd, iproute2, Nano and the initramfs built with the boot image.
-    unused=()
-    for package in dhcpcd netctl net-tools ex-vi-compat mkinitcpio; do
-        if pacman -Qqt "$package" >/dev/null 2>&1; then
-            unused+=("$package")
-        fi
-    done
-    if ((${#unused[@]})); then
-        pacman -Rs --noconfirm "${unused[@]}"
-    fi
+    remove_unused dhcpcd netctl net-tools ex-vi-compat mkinitcpio
     pacman -Scc --noconfirm
 CHROOT
 umount "$mnt/run" "$mnt/sys" "$mnt/proc" "$mnt/dev/pts" "$mnt/dev"
 ln -sfnT ../run/systemd/resolve/stub-resolv.conf "$mnt/etc/resolv.conf"
 
-# Install kernel modules and board-selected firmware.
 install -d "$mnt/usr/lib/modules/$kernel_release"
 cp -a "$output/modules/lib/modules/$kernel_release/." "$mnt/usr/lib/modules/$kernel_release/"
 stage_rootfs_files "$mnt" image
@@ -173,7 +158,6 @@ fi
 
 systemctl --root="$mnt" --no-reload enable systemd-networkd.service systemd-resolved.service \
     systemd-timesyncd.service iwd.service sshd.service docker.service "${ROOTFS_SERVICES[@]}"
-# networkd also enables wait-online. Boot must work offline.
 systemctl --root="$mnt" --no-reload disable systemd-networkd-wait-online.service
 
 sync

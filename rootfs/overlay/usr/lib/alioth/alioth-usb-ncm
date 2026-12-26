@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+shopt -s nullglob
+# shellcheck source=/dev/null
+source /etc/default/alioth-usb-ncm
+
+case ${1:-} in
+    start|stop) gadget=/sys/kernel/config/usb_gadget/alioth-ncm ;;
+    *) printf 'Usage: %s {start|stop}\n' "${0##*/}" >&2; exit 2 ;;
+esac
+config=$gadget/configs/c.1
+ncm=$gadget/functions/ncm.usb0
+
+teardown() {
+    local path
+    [[ -d $gadget ]] || return 0
+    if [[ -f $gadget/UDC && -n $(< "$gadget/UDC") ]]; then
+        printf '\n' > "$gadget/UDC" || true
+    fi
+    rm -f "$config/ncm.usb0" || true
+    for path in "$config/strings/0x409" "$config" "$ncm" "$gadget/strings/0x409" "$gadget"; do
+        if [[ -d $path ]]; then
+            rmdir "$path" || true
+        fi
+    done
+}
+
+bind_gadget() {
+    teardown
+    mkdir -p "$gadget/strings/0x409" "$config/strings/0x409" "$ncm"
+    printf '0x1d6b\n' > "$gadget/idVendor"
+    printf '0x0104\n' > "$gadget/idProduct"
+    printf '0xef\n' > "$gadget/bDeviceClass"
+    printf '0x02\n' > "$gadget/bDeviceSubClass"
+    printf '0x01\n' > "$gadget/bDeviceProtocol"
+    printf 'Linux\n' > "$gadget/strings/0x409/manufacturer"
+    printf '%s\n' "$USB_PRODUCT" > "$gadget/strings/0x409/product"
+    printf '%s\n' "${USB_SERIAL:-alioth-ncm}" > "$gadget/strings/0x409/serialnumber"
+    printf 'ncm\n' > "$config/strings/0x409/configuration"
+    printf '%s\n' "$USB_NCM_HOST_MAC" > "$ncm/host_addr"
+    printf '%s\n' "$USB_NCM_DEV_MAC" > "$ncm/dev_addr"
+    printf 'debug%%d\n' > "$ncm/ifname"
+    ln -s "$ncm" "$config/ncm.usb0"
+    printf '%s\n' "$USB_UDC" > "$gadget/UDC"
+}
+
+if [[ $1 == stop ]]; then
+    teardown
+    exit 0
+fi
+if [[ ! -f $gadget/UDC || $(< "$gadget/UDC") != "$USB_UDC" ]]; then
+    bind_gadget
+fi
+
+irqs=(/proc/irq/[0-9]*/dwc3)
+if (( ${#irqs[@]} == 1 )) && [[ -d ${irqs[0]} ]]; then
+    printf '4-6\n' > "${irqs[0]%/*}/smp_affinity_list" ||
+        printf '%s\n' 'Could not set DWC3 IRQ affinity' >&2
+else
+    printf '%s\n' 'Cannot identify a unique DWC3 IRQ' >&2
+fi
