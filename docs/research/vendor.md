@@ -30,7 +30,7 @@ Evidence comes from MiCode Android R and China HyperOS `OS1.0.3.0.TKHCNXM`. MiCo
 | Continuous splash | `0x9c000000` | `0x02300000` |
 | Display dump | `0xb0400000` | `0x01000000` |
 
-Use decoded `reg` tuples even when a stock node's name has a different unit address. The merged stock FDT leaves `/memory/reg` zeroed and omits Ramoops. The target’s live Android FDT confirms 22 fixed reservations. The [Alioth DTS](../dts/sm8250-xiaomi-alioth.dts) adds a 1 MiB Ramoops reservation at `0xb0000000`. Mainline `/proc/iomem` confirmed the reservation. Driver binding and warm-reset retention await verification. [Target memory inventory](target-unit.md#live-reserved-memory-node-inventory) · [Community DTS reference](https://github.com/xmkxabc/steamosforalioth/blob/febf41c9c6fccad3f348bd224c47aad93f324709/external-and-mods/kernel-sm8250/dts/sm8250-xiaomi-alioth.dts)
+Use decoded `reg` tuples even when a stock node's name has a different unit address. The merged stock FDT leaves `/memory/reg` zeroed and omits Ramoops. The target’s live Android FDT confirms 22 fixed reservations. The [Alioth DTS](../../kernel/dts/sm8250-xiaomi-alioth.dts) adds a 1 MiB Ramoops reservation at `0xb0000000`. Mainline `/proc/iomem` confirmed the reservation. Driver binding and warm-reset retention await verification. [Target memory inventory](target-unit.md#live-reserved-memory-node-inventory) · [Community DTS reference](https://github.com/xmkxabc/steamosforalioth/blob/febf41c9c6fccad3f348bd224c47aad93f324709/external-and-mods/kernel-sm8250/dts/sm8250-xiaomi-alioth.dts)
 
 ## Android boot image and board selection
 
@@ -42,7 +42,7 @@ Use decoded `reg` tuples even when a stock node's name has a different unit addr
 | `vbmeta.img` | Top-level AVB uses `SHA256_RSA2048` with flags zero, chains `vbmeta_system` and covers `boot`, `dtbo` and `vendor_boot`. |
 | `abl.elf` and `persist.img` | The archive contains ABL ELF and a stock ext4 persist image with sensor registry data. The distribution image has no top-level `/wlan`. The [target capture](target-unit.md#rooted-slot-a-captures-adb-shell-su) locates the factory MAC in `/wlan_mac.bin` on the handset’s `persist` partition. |
 
-The v2.1 merged tree retains base selector `<356 0x20001>` and root board ID `<0 0>`. The overlay selector is separate from its fragment operations. Its merged nodes confirm the charger, gauge, BQ25970, FSA4480, disabled SMB1390 and FMT/GY profiles. LineageOS uses v3 for virtual A/B and v2 on its other branch. The first successful Alioth bring-up used header v0. [Source register](sources.md#source-revisions) · [First-boot format](../../../docs/bringup.md#boot-chain-and-image-format)
+The v2.1 merged tree retains base selector `<356 0x20001>` and root board ID `<0 0>`. The overlay selector is separate from its fragment operations. Its merged nodes confirm the charger, gauge, BQ25970, FSA4480, disabled SMB1390 and FMT/GY profiles. LineageOS uses v3 for virtual A/B and v2 on its other branch. The first successful Alioth bring-up used header v0. [Source register](sources.md#source-revisions) · [Boot image format](../system.md#boot-chain-and-image-format)
 
 ### Retained local evidence
 
@@ -57,4 +57,4 @@ The local `sources/reference/firmware/stock/` directory holds `boot.img`, `vendo
 | Venus | Stock `venus.mdt` and segments report `VIDEO.VPU.1.0-00099-PROD-1`. The inspected upstream `vpu20_p4.mbn` reports `VIDEO.VPU.1.0-00119-PROD-2`. Venus uses the board's firmware-name selection with PAS ID 9. |
 | ADSP/CDSP/SLPI | Stock `NON-HLOS.bin` supplies MDT and split images for PAS IDs 1, 18 and 12. Stock versions are `ADSP.HT.5.3-00589-SM8250-1`, `CDSP.HT.2.3-00584-SM8250-1.418756.2.440287.1` and `SLPI.HY.3.0-00253-SM8250AZL-1`. The project stages ADSP and CDSP. |
 
-The retained WLAN firmware reports `WLAN.HST.1.0.1.r1-01134-QCAHSTSWPL_SILICONZ-1.586138.2.619465.3`. The first mainline boot registered `wlan0` with an all-zero MAC. The [installed system](target-unit.md#wi-fi-station-discovery) used the factory MAC from `persist`. [WLAN manifest](../firmware/qca6390-k11a.files) · [Accelerator manifest](../firmware/k11a-acceleration.files)
+The retained WLAN firmware reports `WLAN.HST.1.0.1.r1-01134-QCAHSTSWPL_SILICONZ-1.586138.2.619465.3`. The first mainline boot registered `wlan0` with an all-zero MAC. The [installed system](target-unit.md#wi-fi-station-discovery) used the factory MAC from `persist`. [WLAN manifest](../../rootfs/firmware/qca6390-k11a.files) · [Accelerator manifest](../../rootfs/firmware/k11a-acceleration.files)

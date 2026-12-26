@@ -1,6 +1,6 @@
 # Alioth research sources
 
-[device.conf](../device.conf) pins the Linux Stable release and commit used by both profiles. Vendor and community revisions provide board and firmware evidence.
+[alioth.conf](../../alioth.conf) pins the Linux Stable release and commit for Alioth. Vendor and community revisions provide board and firmware evidence.
 
 ## Source revisions
 
@@ -28,19 +28,19 @@
 
 ## Linux 7.4 on Alioth
 
-Linux 7.4 replaces two patches carried on v7.3.8. SM8250 reserves the ADSP heap (0006) and the DRM panel selects the KMS helper (0003). We also dropped downstream GMU and fence changes (0004–0005), supply handling (0008–0010) and the CPU interconnect overrides. The target log contains no Alioth failure requiring those workarounds. See the [remaining patches](../README.md#local-kernel-patches).
+Linux 7.4 replaces two patches carried on v7.3.8. SM8250 reserves the ADSP heap (0006) and the DRM panel selects the KMS helper (0003). We also dropped downstream GMU and fence changes (0004–0005), supply handling (0008–0010) and the CPU interconnect overrides. The target log contains no Alioth failure requiring those workarounds. See the [remaining patches](../board.md#local-kernel-patches).
 
-Both 7.4.0 profiles built and passed boot image packaging and unpacking on the host. Their identical DTBs passed schema validation, checks on 24 board nodes and overlap checks on 23 fixed reservations. These results still need [device acceptance](../../../docs/testing.md#device-acceptance).
+Both 7.4.0 profiles built and passed boot image packaging and unpacking on the host. Their identical DTBs passed schema validation, checks on 24 board nodes and overlap checks on 23 fixed reservations. The [handset log](target-unit.md#linux-740-production-boot) records the separate device results.
 
 | Subsystem | Upstream behavior and board decision |
 | --- | --- |
 | ADSP and CDSP | [SM8250](https://github.com/torvalds/linux/blob/v7.4/arch/arm64/boot/dts/qcom/sm8250.dtsi) marks the ADSP remote heap `no-map`, replacing patch 0006. [FastRPC](https://github.com/torvalds/linux/blob/v7.4/drivers/misc/fastrpc.c) now populates child devices before exposing the device nodes and wakes interrupted calls on channel loss. Check each DSP independently. |
 | Type-C | [DRM_PANEL](https://github.com/torvalds/linux/blob/v7.4/drivers/gpu/drm/panel/Kconfig) selects `DRM_KMS_HELPER` through the default panel bridge configuration. [TCPM](https://github.com/torvalds/linux/blob/v7.4/drivers/usb/typec/tcpm/tcpm.c) reads the connector roles and `pd-disable`. The [Qualcomm port driver](https://github.com/torvalds/linux/blob/v7.4/drivers/usb/typec/tcpm/qcom/qcom_pmic_typec_port.c) selects `EN_SNK_ONLY` for a sink. Verify cable reattachment and the peripheral role. |
-| Power rails | GPU power domains, PCIe PHY supplies and the WLAN PMU are described in the [board tree](../dts/sm8250-xiaomi-alioth.dts) and SM8250 include. The [regulator core](https://github.com/torvalds/linux/blob/v7.4/drivers/regulator/core.c) can warn and provide dummy regulators for absent legacy GPU, controller and VBUS supplies. Check probe results and actual power transitions before patching those drivers. |
-| NVMEM / SDAM | [nvmem core](https://github.com/torvalds/linux/blob/v7.4/drivers/nvmem/core.c) now enforces `nvmem->size` bounds in `nvmem_access_locked()`, while [qcom-spmi-sdam](https://github.com/torvalds/linux/blob/v7.4/drivers/nvmem/qcom-spmi-sdam.c) uses raw SPMI register offsets starting at `0x40` yet registered `sdam->size` (`0x80`). Carry [0012](../patches/0012-nvmem-qcom-spmi-sdam-match-register-offset-window.patch) so `fg-history@80` is not rejected with `-ERANGE`. |
+| Power rails | GPU power domains, PCIe PHY supplies and the WLAN PMU are described in the [board tree](../../kernel/dts/sm8250-xiaomi-alioth.dts) and SM8250 include. The [regulator core](https://github.com/torvalds/linux/blob/v7.4/drivers/regulator/core.c) can warn and provide dummy regulators for absent legacy GPU, controller and VBUS supplies. Check probe results and actual power transitions before patching those drivers. |
+| NVMEM / SDAM | [nvmem core](https://github.com/torvalds/linux/blob/v7.4/drivers/nvmem/core.c) now enforces `nvmem->size` bounds in `nvmem_access_locked()`, while [qcom-spmi-sdam](https://github.com/torvalds/linux/blob/v7.4/drivers/nvmem/qcom-spmi-sdam.c) uses raw SPMI register offsets starting at `0x40` yet registered `sdam->size` (`0x80`). Carry [0012](../../kernel/patches/0012-nvmem-qcom-spmi-sdam-match-register-offset-window.patch) so `fg-history@80` is not rejected with `-ERANGE`. |
 | Wi-Fi and clocks | SM8250 assigns GCC to the CX domain and moves the PCIe PHY, reset and active-low wake GPIOs to the root port. The [Qualcomm PCIe driver](https://github.com/torvalds/linux/blob/v7.4/drivers/pci/controller/dwc/pcie-qcom.c) reads the new layout. Inherit it and verify the root port points at the QCA6390 link's PHY. |
 | USB NCM | [f_ncm](https://github.com/torvalds/linux/blob/v7.4/drivers/usb/gadget/function/f_ncm.c) checks descriptor chains for cycles before allocating receive buffers and clears freed transmit pointers on errors. Recheck USB management and reconnects. |
-| UFS | [ufs-qcom](https://github.com/torvalds/linux/blob/v7.4/drivers/ufs/host/ufs-qcom.c) requests the named TX0, RX0 and RX1 sync clocks on dual-lane links and skips repeated enables. SM8250 already supplies those names. Check Hibern8 exits and reads with the existing [UFS rules](../overlay/etc/udev/rules.d/80-alioth-ufs.rules). |
+| UFS | [ufs-qcom](https://github.com/torvalds/linux/blob/v7.4/drivers/ufs/host/ufs-qcom.c) requests the named TX0, RX0 and RX1 sync clocks on dual-lane links and skips repeated enables. SM8250 already supplies those names. Check Hibern8 exits and reads with the existing [UFS rules](../../rootfs/overlay/etc/udev/rules.d/80-alioth-ufs.rules). |
 | GPU | Keep `separate_gpu_kms=1` because [MSM auto detection](https://github.com/torvalds/linux/blob/v7.4/drivers/gpu/drm/msm/msm_drv.c) leaves a single headless GPU unsplit. The [observed failure](target-unit.md#production-interface-checks) was an old SQE image. Use upstream GMU interrupt handling and fence waits. Recheck repeated wakeups, render process exit and reboot under load. |
 | VPU | [Iris Gen1](https://github.com/torvalds/linux/blob/v7.4/drivers/media/platform/qcom/iris/iris_hfi_gen1_response.c) still rejects nonzero bit depth. Keep Venus and retest encoder drain and clock scaling. |
 
@@ -57,7 +57,7 @@ The 2026-12-12 inventory covers [Armbian 6.18 and 6.19](https://github.com/armbi
 | Reboot and idle | Keep PM8150 PON modes 2 (bootloader) and 1 (recovery). Use the SM8250 CPU-to-DDR votes. The [Pocknix active-only override](https://github.com/shuuri-labs/pocknix-os/blob/1f68ec63620214a7ce922dee90cf6e04151cd3d8/kernel/sm8250/PATCHES.md) has no measured Alioth benefit in the target log. Compare idle power and suspend behavior before reconsidering it. |
 | USB and suspend | [ROCKNIX 3414](https://github.com/ROCKNIX/distribution/pull/3414) reproduced an unbound xHCI host with wakeup enabled. Alioth uses gadget-only DWC3. Check cable removal across suspend before considering Pocknix 1120 for stale Type-C state. |
 | Power | [Batocera 16631](https://github.com/batocera-linux/batocera.linux/issues/16631) identifies a downstream float-voltage encoding error. Alioth reads the [MiCode PM8150B scale](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/2fdca387269615872d4ff798e8da7d33345c1338/drivers/power/supply/qcom/qpnp-smb5.c#L112) and leaves charge programming to firmware. The [Alioth resume buzz](https://github.com/nasaarmas/pmaports-alioth/blob/fef537b30e81c05cd226ca6b13ca3c888c361240/Notes/001-debuggin_buzz.md) remains unattributed. |
-| GPU | ROCKNIX 0505 addresses concurrent KMS teardown. Both profiles disable MSM display controllers. |
+| GPU | ROCKNIX 0505 addresses concurrent KMS teardown. MSM display controllers remain disabled. |
 | USB throughput | Alioth negotiates High Speed in peripheral mode. The upstream [NCM burst change](https://github.com/torvalds/linux/commit/a176b1a2a73c9598f77f2fa3df67184321092f55) applies to SuperSpeed. Profile the DWC3 IRQ thread during [one-way traffic](target-unit.md#one-way-usb-traffic). |
 
 ### UFS and media

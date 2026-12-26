@@ -14,11 +14,11 @@ Each slot gets its own kernel, initramfs, modules, system packages, pacman datab
 Build on the host. Examples assume B is confirmed and A is inactive. Reverse the letters on the next update.
 
 ```bash
-./scripts/build-kernel alioth production
-./scripts/build-production-boot-image alioth --slot a
+./scripts/build-kernel
+./scripts/build-boot-image --slot a
 ```
 
-Transfer the entire trusted `out/alioth/<tag>/production/boot-image-a/update/` directory over SSH into a root-controlled directory on the phone. Preserve executable modes. It contains the boot image, matching modules and indices, the [staging tool](../scripts/stage-alioth-slot) and the trial helpers. Keep the bundle together even across builds with identical release strings.
+Transfer the entire trusted `out/<tag>/boot-image-a/update/` directory over SSH into a root-controlled directory on the phone. Preserve executable modes. It contains the boot image, matching modules and indices, the [staging tool](../scripts/stage-alioth-slot) and the trial helpers. Keep the bundle together even across builds with identical release strings.
 
 On the handset, run as root from the bundle. Use an empty mountpoint. Check free space for the update and retained roots.
 
@@ -35,7 +35,7 @@ btrfs filesystem usage /run/alioth-top
 ./stage-alioth-slot prepare --slot a --top /run/alioth-top
 ```
 
-This creates `/run/alioth-top/@slot_a.new` and changes only its root mount in fstab. The candidate carries a pending trial marker. For a kernel-only upgrade, proceed directly to publication. For a system update, run the desired package transaction inside the candidate, for example with `arch-chroot /run/alioth-top/@slot_a.new pacman -Syu` if arch-install-scripts is available. Review package hooks, SSH access, firewall and network settings. Exit the chroot and unmount its auxiliary mounts before continuing.
+This creates `/run/alioth-top/@slot_a.new` and changes only its root mount in fstab. The candidate carries a pending trial marker. For a kernel-only upgrade, proceed directly to publication. If updating the candidate system, review package hooks, SSH access, firewall and network settings. Exit any chroot and unmount its auxiliary mounts before continuing.
 
 ## Publish and switch
 
@@ -50,7 +50,7 @@ Publication replaces the candidate's module directory for this release, enables 
 
 **Stop on any failure.** The boot partition write and Btrfs rename are separate operations. An interruption can leave the inactive slot incomplete. Stay on the confirmed source and repair the candidate before activating it.
 
-**If Wi-Fi is your only connection, stop here.** Fastboot ends the SSH session and cannot use the phone’s Wi-Fi. Connect a USB host with a data cable before entering [bootloader Fastboot](bringup.md#recovery). The [USB host helper](../scripts/activate-alioth-slot) requires GNU timeout and Android Fastboot. Select the known serial from `fastboot devices`.
+**If Wi-Fi is your only connection, stop here.** Fastboot ends the SSH session and cannot use the phone’s Wi-Fi. Connect a USB host with a data cable before entering [bootloader Fastboot](system.md#storage-migration-and-recovery). The [USB host helper](../scripts/activate-alioth-slot) requires GNU timeout and Android Fastboot. Select the known serial from `fastboot devices`.
 
 ```bash
 ./scripts/activate-alioth-slot "$SERIAL" a --activate
@@ -60,9 +60,9 @@ The helper checks product, unlock state, snapshot status and the confirmed sourc
 
 ## Confirm remotely or recover
 
-Reconnect over the intended SSH route within **10 minutes of boot**. Check the mounted root, release, services and application access. Follow [manual confirmation](production.md#manual-slot-confirmation) with the trial slot as the expected suffix. Only the explicitly authorized `--mark-successful` operation writes GPT. It verifies both copies after writing and removes the pending marker. A working gateway or a listening SSH port alone never confirms the trial.
+Reconnect over the intended SSH route within **10 minutes of boot**. Check the mounted root, release, services and application access. Follow [manual confirmation](system.md#manual-slot-confirmation) with the trial slot as the expected suffix. Only the explicitly authorized `--mark-successful` operation writes GPT. It verifies both copies after writing and removes the pending marker. A working gateway or a listening SSH port alone never confirms the trial.
 
-The [timer](../devices/alioth/overlay/etc/systemd/system/alioth-trial.timer) applies only while `/etc/alioth-trial` exists. At timeout the slot tool takes the same lock as confirmation, checks both GPTs, the running slot, root, release and fallback status, records the remaining count and requests a reboot. ABL controls retry consumption and fallback. Each unconfirmed attempt gets a fresh window. If the counter stops decreasing or the fallback is invalid, the service refuses another timed reboot. Check `journalctl -b -u alioth-trial.service`. Early hangs before systemd and failures of the shared filesystem may still require physical intervention.
+The [timer](../rootfs/overlay/etc/systemd/system/alioth-trial.timer) applies only while `/etc/alioth-trial` exists. At timeout the slot tool takes the same lock as confirmation, checks both GPTs, the running slot, root, release and fallback status, records the remaining count and requests a reboot. ABL controls retry consumption and fallback. Each unconfirmed attempt gets a fresh window. If the counter stops decreasing or the fallback is invalid, the service refuses another timed reboot. Check `journalctl -b -u alioth-trial.service`. Early hangs before systemd and failures of the shared filesystem may still require physical intervention.
 
 For manual recovery from a failed A trial, verify that B is the previous bootable system, then select it with `fastboot -s "$SERIAL" --set-active=b` and, on success, `fastboot -s "$SERIAL" reboot`. Check success flags again after login. Fastboot selection can clear them.
 

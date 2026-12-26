@@ -246,7 +246,7 @@ On 2026-12-13, the DWC3 controller was the sole member of its IOMMU group. On th
 | DMA-FQ, CPU0 | 5 s | 308.64 / 335.28 | 71.69 / 73.05 | 69.34 / 69.11 |
 | DMA-FQ, CPU4 after reboot | 7 s | 310.38 / 334.63 | 67.19 / 68.10 | 0.14 / 1.29 |
 
-Full-duplex traffic still occupied 92.73% of CPU0 over 35 s with batching alone. The [NCM service script](../tools/alioth-usb-ncm) now selects CPUs 4–6 after gadget binding. After a normal restart the [USB rule](../overlay/etc/udev/rules.d/80-alioth-usb.rules) applied DMA-FQ, DWC3 ran on CPU4 and UFS interrupts stayed on CPU0.
+Full-duplex traffic still occupied 92.73% of CPU0 over 35 s with batching alone. The [NCM service script](../../tools/alioth-usb-ncm) now selects CPUs 4–6 after gadget binding. After a normal restart the [USB rule](../../rootfs/overlay/etc/udev/rules.d/80-alioth-usb.rules) applied DMA-FQ, DWC3 ran on CPU4 and UFS interrupts stayed on CPU0.
 
 In a 40 s full-duplex retest, the phone received 839,188,480 bytes (166.74 Mbit/s) and sent 904,921,088 bytes (179.80 Mbit/s). CPU0 was 1.68% busy and CPU4 was 81.33% busy. The IRQ thread used 83.03% of one CPU by task accounting and accumulated zero ticks over a later five seconds at idle. Payloads and byte counts matched. Phone errors and drops stayed flat. NAS TX drops increased by 24. The scheduler warning appeared on the batching-only boot and was absent through this retest.
 
@@ -290,7 +290,7 @@ On 2026-12-13, a CPU7 reader issued 64 synchronous 512 KiB direct reads from the
 | DMA | 1,075.9 ms | 47.0 ms | 16.54 ms | 29.74 MiB/s |
 | DMA-FQ | 269.1 ms | 56.8 ms | 4.01 ms | 118.90 MiB/s |
 
-Only `1d84000.ufshc` belonged to the group. Switching it to batched IOTLB invalidation reduced host-side time. The [udev rule](../overlay/etc/udev/rules.d/80-alioth-ufs.rules) reapplied `DMA-FQ` on a normal B-slot reboot. The USB controller reported `DMA`. The controller used `simple_ondemand` with a 37.5 MHz minimum. [Policy and rollback](../../../docs/production.md#storage-migration-and-recovery)
+Only `1d84000.ufshc` belonged to the group. Switching it to batched IOTLB invalidation reduced host-side time. The [udev rule](../../rootfs/overlay/etc/udev/rules.d/80-alioth-ufs.rules) reapplied `DMA-FQ` on a normal B-slot reboot. The USB controller reported `DMA`. The controller used `simple_ondemand` with a 37.5 MHz minimum. [Policy and rollback](../system.md#storage-migration-and-recovery)
 
 | Direct read workload | Total read | Strict baseline, MiB/s | After reboot with DMA-FQ, MiB/s |
 | --- | ---: | ---: | ---: |
@@ -313,7 +313,7 @@ A CPU7 reader repeated the same read-only direct workloads on `userdata` in six 
 
 The last 37.5 MHz pass stayed in G1 through the first two workloads. Every 1 MiB workload finished at G4. A separate trial adding an average UFS-to-DDR request of 2,915,200 or 8,388,608 kB/s showed no sustained advantage over repeated control reads. The temporary module was unloaded and removed before reboot.
 
-After reboot, the [UFS rule](../overlay/etc/udev/rules.d/80-alioth-ufs.rules) applied the 300 MHz minimum. Unpinned 128 KiB reads measured 89.79 and 100.34 MiB/s. Reading the first 4 GiB in 1 MiB blocks took 25.10 s (163.21 MiB/s), close to the previous 160.29 MiB/s. The SCSI error and timeout counters stayed at 3 and 0, and all Btrfs device error counters were zero. The idle controller reached runtime suspend and Hibern8 with clock gating enabled. After a second reboot, the first CPU7 pass measured 83.82, 127.46 and 164.55 MiB/s respectively at G4. The active power cost and sustained write throughput remain unmeasured.
+After reboot, the [UFS rule](../../rootfs/overlay/etc/udev/rules.d/80-alioth-ufs.rules) applied the 300 MHz minimum. Unpinned 128 KiB reads measured 89.79 and 100.34 MiB/s. Reading the first 4 GiB in 1 MiB blocks took 25.10 s (163.21 MiB/s), close to the previous 160.29 MiB/s. The SCSI error and timeout counters stayed at 3 and 0, and all Btrfs device error counters were zero. The idle controller reached runtime suspend and Hibern8 with clock gating enabled. After a second reboot, the first CPU7 pass measured 83.82, 127.46 and 164.55 MiB/s respectively at G4. The active power cost and sustained write throughput remain unmeasured.
 
 ## Production interface checks
 
@@ -330,7 +330,7 @@ On 2026-12-12 the installed system ran the following checks over USB SSH. Tempor
 
 ### Wi-Fi station discovery
 
-With the original configuration, iwd 3.12 logged `Cannot assign requested address` while bringing up the interface. Networkd subsequently reported the link up and a direct `iw` scan worked, but `iwctl` listed no station. After restoring the managed interface and setting `DefaultInterface=ath11k_pci`, restarting iwd preserved the interface index and the provisioned MAC. The persistent configuration matched the [board overlay](../overlay/etc/iwd/main.conf). An iwd scan found 2.4 and 5 GHz access points.
+With the original configuration, iwd 3.12 logged `Cannot assign requested address` while bringing up the interface. Networkd subsequently reported the link up and a direct `iw` scan worked, but `iwctl` listed no station. After restoring the managed interface and setting `DefaultInterface=ath11k_pci`, restarting iwd preserved the interface index and the provisioned MAC. The persistent configuration matched the [board overlay](../../rootfs/overlay/etc/iwd/main.conf). An iwd scan found 2.4 and 5 GHz access points.
 
 - **Association** — Interactive `iwctl` passphrase entry aborted before authentication. With a root-only iwd profile, the station joined a WPA2-Personal network at 5200 MHz. `iw` reported 80 MHz HE with two spatial streams. Networkd acquired an IPv4 lease and default route. DNS queries used `wlan0` and timesyncd synchronized the system clock.
 - **Reconnect** — Switching the device off through iwd removed the association and IPv4 default route. Switching it on restored both automatically on the same frequency. The live MAC matched the provisioned address and power saving was off before and after the cycle. USB SSH stayed available.
@@ -341,7 +341,7 @@ With the original configuration, iwd 3.12 logged `Cannot assign requested addres
 
 ### Wi-Fi receive steering
 
-The operator found CPUs 4–6 the most efficient placement in follow-up testing. The [production helper](../tools/alioth-wlan-rx) uses these cores for dedicated data IRQs and RPS (`0x70`). The measurements below predate WLAN RPS support on the installed kernel.
+The operator found CPUs 4–6 the most efficient placement in follow-up testing. The [production helper](../../tools/alioth-wlan-rx) uses these cores for dedicated data IRQs and RPS (`0x70`). The measurements below predate WLAN RPS support on the installed kernel.
 
 With DMA-FQ held constant, splitting the IRQs across CPUs 4–6 raised ten-stream LAN receive throughput from 291.0 to 394.4 Mbit/s and send throughput from 281.2 to 543.4 Mbit/s. CPU0 softirq time during receive fell from 99.5% to 6.1%. CPU5 still spent 98.3% in softirq processing.
 
@@ -359,7 +359,7 @@ On 2026-12-13 each handset retest used ten parallel HTTPS requests bound to `wla
 | 4 | Default restored | 3.89 | 95.5 / 0 / 0 | 1 |
 | 5 | Split by hardware vector | 4.88 | 0.5 / 47.5 / 90.7 | 3 |
 | 6 | Split by hardware vector | 4.88 | 0.6 / 48.9 / 92.1 | 0 |
-| 7 | Revised [helper](../tools/alioth-wlan-rx) | 4.79 | 0.8 / 46.3 / 90.9 | 2 |
+| 7 | Revised [helper](../../tools/alioth-wlan-rx) | 4.79 | 0.8 / 46.3 / 90.9 | 2 |
 
 Skipping unused MSI vector 17 placed both group 0 (vector 14, IRQ 199) and group 7 (vector 21, IRQ 206) on CPU4. Preserving the gap moved vector 21 to CPU5 and vector 22 to CPU6. In run 7 the respective IRQ counts on CPUs 4, 5 and 6 rose by 2512, 900 and 153. CPU5 remained heavily loaded. RX errors stayed flat. All ten requested and effective IRQ affinities returned to `0-7`. [Receive steering](../server-hardware.md#receive-steering)
 
@@ -378,7 +378,7 @@ On 2026-12-13–14, the installed `7.3.8-alioth-production` kernel exposed no WL
 | 160 MiB | DMA-FQ | Split | 27.90 | 1.6 / 6.5 / 60.6 | 0 |
 | 160 MiB | DMA-FQ | Default | 21.21 | 78.8 / 0 / 0.1 | 1 |
 
-The first run ended at an RX link rate of 960.7 Mbit/s and the others at 1200.9 Mbit/s. All used 5200 MHz with power saving off. RX errors did not increase. The kernel log already contained one transmit queue flush failure before testing. No further matching errors or SMMU faults appeared during the comparison. The [helper](../tools/alioth-wlan-rx) ran with batching already active in the 160 MiB split run. All ten IRQs returned to their initial requested and effective masks of `0-7` after the comparison.
+The first run ended at an RX link rate of 960.7 Mbit/s and the others at 1200.9 Mbit/s. All used 5200 MHz with power saving off. RX errors did not increase. The kernel log already contained one transmit queue flush failure before testing. No further matching errors or SMMU faults appeared during the comparison. The [helper](../../tools/alioth-wlan-rx) ran with batching already active in the 160 MiB split run. All ten IRQs returned to their initial requested and effective masks of `0-7` after the comparison.
 
 #### Wi-Fi LAN throughput
 
@@ -446,11 +446,3 @@ On 2026-12-24, the handset upgraded from `7.3.8-alioth-production` #6 to `7.4.0-
 - **Battery** — PM8150B logged `fuel gauge history unavailable: -34`. Both `charge_full` and `cycle_count` returned no data. Design capacity, live voltage, temperature and state of charge remained readable. The previous boot had no history warning. Linux 7.4 checks the complete cell range against the NVMEM provider size. Check the SDAM address window for the 19-byte cell at offset `0x80`.
 - **Accelerators** — Adreno bound and exposed `renderD128` despite dummy `vdd` and `vddcx` supplies. Venus registered encoder and decoder nodes. ADSP and CDSP were running with FastRPC nodes. The ADSP DMA warning recurred with the same 8 MiB allocation ending at `0xffffffff`. Workloads and power transitions remain unverified on this release.
 - **Storage** — UFS skipped one clock scaling request while scaling was suspended. No I/O errors appeared during the observed boot.
-
-## Remaining follow-ups
-
-1. Verify cold-start and delayed USB attachment, adapter removal and restoration, clean power-off and watchdog reset. Measure longer thermal and battery behavior on the intended production supply.
-2. Investigate NAS TX drops and check scheduler latency under longer mixed USB and CPU loads.
-3. Repeat direct SSH after an IPv6 prefix change and check PCIe ASPM during sustained Wi-Fi traffic.
-4. Investigate Venus drain faults and 4K HEVC clock errors before sustained media runs. Check chroma, color metadata, HDR-to-SDR conversion and synchronization during pipelined operation.
-5. Verify native application calls on the required DSP process domains, IOMMU assignment and restart behavior. [P1 acceptance](../../../docs/testing.md#functional-hardware)
