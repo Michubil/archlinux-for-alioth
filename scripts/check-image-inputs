@@ -43,7 +43,9 @@ def firmware_files(args: argparse.Namespace) -> FilePlan:
         add_manifest(files, args.root / args.accelerator_manifest, reference, Path())
     # ath11k tries API 2 before falling back to the handset's board.bin.
     generic = target / "board-2.bin"
-    if generic in files or (args.stage_firmware and (args.stage_firmware / generic).exists()):
+    if generic in files or (
+        args.stage_firmware and any((args.stage_firmware / target).glob("board-2.bin*"))
+    ):
         raise ValueError(f"Remove {generic} from the image inputs to keep the board-specific board.bin active")
     return files
 
