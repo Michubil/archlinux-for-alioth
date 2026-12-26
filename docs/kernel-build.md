@@ -59,7 +59,7 @@ The build applies [kernel/alioth.config](../kernel/alioth.config) on top of `all
 
 The generated worktree at `out/<tag>/linux/` is temporary. Make lasting changes under [kernel/](../kernel/) or [alioth.conf](../alioth.conf). Arm64 dropped the endianness choice in 7.4. The [image wrapper](../scripts/wrap-arm64-image) checks the little-endian flag directly in the Image header.
 
-For configuration failures, compare `kbuild/.config` with the [boot requirements](../alioth.conf). For device-tree failures, compare the compiled DTB with the [required properties](../kernel/dtb-requirements.toml). The [first boot record](research/target-unit.md#first-mainline-bring-up-slot-b-737-alioth-bringup) explains the kernel size limit and GPIO reservations.
+For configuration failures, compare `kbuild/.config` with the [boot requirements](../alioth.conf). For device-tree failures, compare the compiled DTB with the [required properties](../kernel/dtb-requirements.toml). The [boot record](research/target-unit.md#boot-and-recovery) explains the ramdisk offset and GPIO reservations.
 
 ## Build artifacts
 

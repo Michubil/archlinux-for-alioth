@@ -1,6 +1,6 @@
 # Redmi K40 hardware and Linux coverage
 
-The sole target is the China `M2012K11AC` with Snapdragon 870 (SM8250 v2.1), 8 GB LPDDR5, 128 GB UFS (`WDC SDINFDK4-128G`), QCA6390 WLAN (`17cb:1101` / `17cb:0108`), a 4520 mAh battery and `OS1.0.3.0.TKHCNXM` firmware. The [slot B retest](target-unit.md#slot-b-retest-on-linux-738) covers RAM boot, USB and warm-reset recovery.
+The sole target is the China `M2012K11AC` with Snapdragon 870 (SM8250 v2.1), 8 GB LPDDR5, 128 GB UFS (`WDC SDINFDK4-128G`), QCA6390 WLAN (`17cb:1101` / `17cb:0108`), a 4520 mAh battery and `OS1.0.3.0.TKHCNXM` firmware. See [boot and recovery](target-unit.md#boot-and-recovery) and [USB NCM](target-unit.md#usb-ncm).
 
 [Board support](../board.md) · [Target unit capture](target-unit.md) · [Acceptance criteria](../testing.md#device-acceptance) · [Stock evidence](vendor.md) · [Source revisions](sources.md)
 
@@ -27,11 +27,11 @@ The sole target is the China `M2012K11AC` with Snapdragon 870 (SM8250 v2.1), 8 G
 | Hardware | Linux support and observations |
 | --- | --- |
 | USB-C | DWC3 high-speed on UTMI, SNPS USB2 PHY and PM8150B TCPM support ConfigFS NCM (`192.168.77.2/30`). |
-| Recovery and diagnostics | The APSS watchdog registered `/dev/watchdog0`, and `simpledrm` provided the `tty0` console. The board configures PSCI, PMIC PON (`mode-bootloader` / `mode-recovery`), PM8941 power/resin keys, PM8150 GPIO6 Volume Up and pstore. [Warm reboot](target-unit.md#slot-b-retest-on-linux-738) preserved the previous console and kernel log. Watchdog reset remains pending. |
+| Recovery and diagnostics | The APSS watchdog registered `/dev/watchdog0`, and `simpledrm` provided the `tty0` console. The board configures PSCI, PMIC PON (`mode-bootloader` / `mode-recovery`), PM8941 power/resin keys, PM8150 GPIO6 Volume Up and pstore. [Warm reboot](target-unit.md#boot-and-recovery) preserved the previous console and kernel log. Watchdog reset remains pending. |
 
 ## P1 Wi-Fi
 
-QCA6390 PCIe trained at Gen2 x1. On the first boot, `ath11k_pci` registered `wlan0` with an all-zero MAC. The [installed system](target-unit.md#wi-fi-station-discovery) applied the factory MAC, scanned both bands and reconnected automatically on 5 GHz 802.11ax after a radio power cycle. [Board data selection](../server-hardware.md#firmware-input)
+QCA6390 PCIe trained at Gen2 x1. On the first boot, `ath11k_pci` registered `wlan0` with an all-zero MAC. The [installed system](target-unit.md#wi-fi) applied the factory MAC, scanned both bands and reconnected automatically on 5 GHz 802.11ax after a radio power cycle. [Board data selection](../server-hardware.md#firmware-input)
 
 ## P1 accelerators and media interfaces
 
@@ -41,7 +41,7 @@ QCA6390 PCIe trained at Gen2 x1. On the first boot, `ath11k_pci` registered `wla
 | VPU `0xaa00000` | `qcom,sm8250-venus`, SM8250 VideoCC and V4L2 mem2mem. Venus is selected for Main 10 decode on this tag. |
 | Hexagon | PAS remoteproc, SMEM GLINK, FastRPC and separate MDT firmware. ADSP and CDSP are in scope. SLPI stays disabled. |
 
-[Selected interfaces and firmware](../acceleration.md) · [Workload results](target-unit.md#p1-workloads-on-linux-738)
+[Selected interfaces and firmware](../acceleration.md) · [Workload results](target-unit.md#linux-738-measurements)
 
 ## Out-of-scope peripherals
 

@@ -17,16 +17,16 @@ The [K11A manifest](../rootfs/firmware/k11a-acceleration.files) maps paths under
 
 ## 4K HEVC, HDR and DMA-BUF
 
-The [kernel configuration](../kernel/alioth.config) selects Venus. Iris on SM8250 rejects the Gen1 bit-depth event, and enabling it suppresses the Venus SM8250 match. Identify the encoder and decoder by `/sys/class/video4linux/video*/name`. Their device numbers changed across boots. Set HEVC on the decoder OUTPUT queue and request input buffers before enumerating CAPTURE formats. On Alioth, P010 appeared after session initialization. QC10C depends on a 10-bit source change. The encoder accepted NV12 and returned NV12 for a P010 request. Set the encoder input crop explicitly for visible heights below the aligned allocation. [Live interface checks](research/target-unit.md#production-interface-checks)
+The [kernel configuration](../kernel/alioth.config) selects Venus. Iris on SM8250 rejects the Gen1 bit-depth event, and enabling it suppresses the Venus SM8250 match. Identify the encoder and decoder by `/sys/class/video4linux/video*/name`. Their device numbers changed across boots. Set HEVC on the decoder OUTPUT queue and request input buffers before enumerating CAPTURE formats. On Alioth, P010 appeared after session initialization. QC10C depends on a 10-bit source change. The encoder accepted NV12 and returned NV12 for a P010 request. Set the encoder input crop explicitly for visible heights below the aligned allocation. [Live interface checks](research/target-unit.md#venus-and-dma-buf)
 
 The candidate pipeline is HEVC Main 10 → Venus P010 → Adreno HDR-to-SDR → NV12 → Venus H.264/HEVC. Export decoded buffers through `VIDIOC_EXPBUF` and import the GPU output through `V4L2_MEMORY_DMABUF` where both devices accept the format and allocation. Match modifiers, planes, strides, alignment and synchronization. Preserve source color and HDR metadata through tone mapping and signal the converted SDR output. Use a copy or conversion when layouts disagree. [V4L2 DMA-BUF](https://docs.kernel.org/userspace-api/media/v4l/dmabuf.html) · [DRM buffer exchange](https://docs.kernel.org/userspace-api/dma-buf-alloc-exchange.html) · [Vulkan format modifiers](https://docs.vulkan.org/refpages/latest/refpages/source/VK_EXT_image_drm_format_modifier.html)
 
 ## First hardware checks
 
-The [Linux 7.3.8 runs](research/target-unit.md#p1-workloads-on-linux-738) verified OpenGL ES render readback, short 4K Main 10 decode and NV12 encode runs, grayscale DMA-BUF exchange and separate FastRPC capability queries.
+The [Linux 7.3.8 runs](research/target-unit.md#linux-738-measurements) verified OpenGL ES render readback, short 4K Main 10 decode and NV12 encode runs, grayscale DMA-BUF exchange and separate FastRPC capability queries.
 
-Linux 7.4 uses upstream MSM interrupt handling, power rails and fence waits. The [earlier GPU query failure](research/target-unit.md#production-interface-checks) came from outdated SQE firmware.
+Linux 7.4 uses upstream MSM interrupt handling, power rails and fence waits. The [earlier GPU query failure](research/target-unit.md#adreno-rendering) came from outdated SQE firmware.
 
-Linux 7.4 still attaches the ADSP heap before setting the 32-bit DMA mask in `fastrpc_rpmsg_probe()`. This can trigger a DMA range warning at probe. The [DTB checks](../kernel/dtb-requirements.toml) verify the ADSP reference and constrain the heap to the 2–4 GiB window. [Earlier allocation and probe results](research/target-unit.md#production-interface-checks)
+Linux 7.4 still attaches the ADSP heap before setting the 32-bit DMA mask in `fastrpc_rpmsg_probe()`. This can trigger a DMA range warning at probe. The [DTB checks](../kernel/dtb-requirements.toml) verify the ADSP reference and constrain the heap to the 2–4 GiB window. [Earlier allocation and probe results](research/target-unit.md#fastrpc)
 
 [Hardware checks](testing.md#functional-hardware)
