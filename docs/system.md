@@ -45,8 +45,6 @@ The [downstream RTC patch](../kernel/patches/0007-rtc-pm8xxx-keep-alioth-epoch-i
 
 `alioth-rtc-save.path` watches the timesyncd synchronization marker. The save service also runs at multi-user startup to cover an earlier sync. It records the raw counter and UTC seconds together in `/var/lib/alioth-rtc/sample`. Before timesyncd starts on the next boot, `alioth-rtc-restore.service` advances the system clock by the elapsed counter time relative to that sample. It skips a missing sample, a backwards counter or a gap over 366 days. The first boot still needs NTP. Do not transfer the sample between phones.
 
-For an existing rootfs, install the [helper](../tools/alioth-rtc) as `/usr/lib/alioth/alioth-rtc` (0755) and the three `alioth-rtc-*` [units](../rootfs/overlay/etc/systemd/system/) under `/etc/systemd/system/`. Update the helper and units together before switching kernels. Reload systemd and enable all three units.
-
 ## Storage migration and recovery
 
 The image contains one Btrfs filesystem for the existing GPT partition `PARTLABEL=userdata`. It starts at byte zero of that partition. Keep the UFS partition table and its protective MBR in place.
@@ -119,8 +117,6 @@ The [A/B trial procedure](slot-updates.md) for paired kernel and root updates re
 For an authorized kernel upgrade on an existing Btrfs installation, leave `userdata` in place. Use `boot-image/boot.img` and the complete `modules/lib/modules/<kernelrelease>/` tree from the same `out/<tag>/` build. Read the release from `kbuild/include/config/kernel.release`. For tag `v7.4` it is `7.4.0-alioth`.
 
 Install that directory under `/usr/lib/modules/` on the existing root before activating the new slot. Include the dependency indices and retain the previous release for rollback. After boot, check that `uname -r` matches the staged directory and verify [GPU, VPU and DSP](testing.md#functional-hardware) separately. USB and Wi-Fi use built-in drivers, so working SSH alone cannot confirm module compatibility.
-
-A kernel-only upgrade leaves networkd rules unchanged. If migrating Wi-Fi settings, update [20-wlan.network](../rootfs/overlay/etc/systemd/network/20-wlan.network) in `/etc/systemd/network/` and preserve the generated `10-alioth-wlan.link`. Apply on the next planned reboot to avoid interrupting SSH.
 
 Use the [boot writer](../tools/alioth-write-boot) only for an authorized update to the inactive slot. If `androidboot.slot_suffix` is missing from `/proc/cmdline`, check the packaged command line for [a conflicting `root=` argument](research/target-unit.md#slot-confirmation) before retrying.
 
