@@ -6,22 +6,56 @@ project=${script%/*/*}
 cache=$project/out/toolchain/alpine-v3.25
 apk_root=$cache/apk-root
 repo=https://dl-cdn.alpinelinux.org/alpine/v3.25/main
-apk_package=$cache/apk-tools-static-3.0.11-r0.apk
-keys_package=$cache/alpine-keys-2.6-r0.apk
-package='busybox-static-1.38.0-r9'
-busybox=$cache/aarch64/packages/$package.apk
 
 mkdir -p "$cache/aarch64/packages" "$apk_root/etc/apk/keys"
 exec 9>"$cache/.prepare.lock"
 flock 9
 
+work=$(mktemp -d "$cache/.work.XXXXXX")
+stage=""
+cleanup() {
+    rm -rf -- "$work"
+    if [[ -n $stage ]]; then
+        rm -rf -- "$stage"
+    fi
+}
+trap cleanup EXIT
+
+fetch_file() {
+    local url=$1 file=$2
+    curl --fail --silent --show-error --location --retry 3 "$url" -o "$file.part"
+    mv -- "$file.part" "$file"
+}
+
 fetch_apk() {
     local arch=$1 file=$2
     [[ -s $file ]] && return 0
-    curl --fail --silent --show-error --location --retry 3 \
-        "$repo/$arch/${file##*/}" -o "$file.part"
-    mv -- "$file.part" "$file"
+    fetch_file "$repo/$arch/${file##*/}" "$file"
 }
+
+resolve_pkg() {
+    local index=$1 name=$2 version
+    version=$(bsdtar -xOf "$index" APKINDEX | awk -F: -v pkg="$name" '
+        $1 == "P" { cur = $2 }
+        $1 == "V" && cur == pkg && !found { found = $2 }
+        END { print found }
+    ')
+    [[ $version =~ ^[0-9A-Za-z._+-]+$ ]] || {
+        printf 'Failed to resolve %s from %s\n' "$name" "$index" >&2
+        exit 1
+    }
+    printf '%s-%s\n' "$name" "$version"
+}
+
+x86_index=$work/APKINDEX-x86_64.tar.gz
+aarch64_index=$work/APKINDEX-aarch64.tar.gz
+fetch_file "$repo/x86_64/APKINDEX.tar.gz" "$x86_index"
+fetch_file "$repo/aarch64/APKINDEX.tar.gz" "$aarch64_index"
+
+apk_package=$cache/$(resolve_pkg "$x86_index" apk-tools-static).apk
+keys_package=$cache/$(resolve_pkg "$x86_index" alpine-keys).apk
+package=$(resolve_pkg "$aarch64_index" busybox-static)
+busybox=$cache/aarch64/packages/$package.apk
 
 fetch_apk x86_64 "$apk_package"
 fetch_apk x86_64 "$keys_package"
@@ -36,7 +70,6 @@ fetch_apk aarch64 "$busybox"
 "$apk" --root "$apk_root" verify "$busybox"
 
 stage=$(mktemp -d "$cache/aarch64/.files.XXXXXX")
-trap 'rm -rf -- "$stage"' EXIT
 bsdtar -xf "$busybox" -C "$stage" bin/busybox.static
 printf '%s\n' "$package" > "$stage/packages.txt"
 chmod 0755 "$stage"
