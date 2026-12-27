@@ -6,6 +6,7 @@ import os
 import struct
 import subprocess
 import sys
+import tempfile
 import zlib
 from contextlib import nullcontext
 from pathlib import Path
@@ -136,6 +137,26 @@ def trial_state(suffix, cmdline):
     return retries
 
 
+def save_trial_count(remaining):
+    slot, release, _ = TRIAL.read_text().split()
+    tmp = tempfile.NamedTemporaryFile("w", dir=TRIAL.parent, prefix=f".{TRIAL.name}.", delete=False)
+    try:
+        with tmp:
+            tmp.write(f"{slot} {release} {remaining}\n")
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.replace(tmp.name, TRIAL)
+    except OSError:
+        os.unlink(tmp.name)
+        raise
+
+    directory = os.open(TRIAL.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
 def expire_trial(attr, fallback, previous):
     if previous is None or attr & (1 << SUCCESS_BIT):
         return
@@ -144,13 +165,7 @@ def expire_trial(attr, fallback, previous):
     remaining = (attr >> RETRY_BIT) & RETRY_MAX
     if remaining >= previous:
         raise ValueError("ABL did not consume a retry, refusing a reboot loop")
-    slot, release, _ = TRIAL.read_text().split()
-    tmp = TRIAL.with_suffix(".new")
-    with tmp.open("x") as stream:
-        stream.write(f"{slot} {release} {remaining}\n")
-        stream.flush()
-        os.fsync(stream.fileno())
-    tmp.replace(TRIAL)
+    save_trial_count(remaining)
     EXPIRED.touch()
     log(f"unconfirmed trial expired with {remaining} ABL retries left")
     subprocess.run(["systemctl", "--no-block", "reboot"], check=True)

@@ -1,5 +1,6 @@
 import os
 import runpy
+import stat
 import struct
 import subprocess
 import tempfile
@@ -284,6 +285,42 @@ class TrialTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "expired"):
             self.invoke("--mark-successful")
         self.reboot.assert_called_once()
+
+    def test_timeout_ignores_stale_files_and_syncs_before_reboot(self):
+        stale = (self.trial.with_suffix(".new"), self.base / ".trial.interrupted")
+        for path in stale:
+            path.write_text("incomplete")
+        synced = []
+
+        def observe_sync(fd):
+            self.reboot.assert_not_called()
+            info = os.fstat(fd)
+            count = self.trial.read_text().split()[-1]
+            if stat.S_ISDIR(info.st_mode):
+                self.assertTrue(os.path.samestat(info, self.base.stat()))
+                synced.append(("directory", count))
+            else:
+                self.assertTrue(stat.S_ISREG(info.st_mode))
+                synced.append(("file", count))
+
+        with patch.object(os, "fsync", side_effect=observe_sync):
+            self.invoke("--expire-trial")
+        self.assertEqual(synced, [("file", "8"), ("directory", "6")])
+        self.assertEqual(self.trial.read_text(), f"_a {os.uname().release} 6\n")
+        self.reboot.assert_called_once()
+        for path in stale:
+            self.assertEqual(path.read_text(), "incomplete")
+
+    def test_failed_trial_sync_never_requests_reboot(self):
+        for failures, expected in (([OSError("file sync")], "8"), ([None, OSError("directory sync")], "6")):
+            with self.subTest(expected=expected), patch.object(os, "fsync", side_effect=failures):
+                self.trial.write_text(f"_a {os.uname().release} 8\n")
+                with self.assertRaisesRegex(OSError, "sync"):
+                    self.invoke("--expire-trial")
+                self.assertEqual(self.trial.read_text(), f"_a {os.uname().release} {expected}\n")
+                self.assertFalse(list(self.base.glob(".trial.*")))
+                self.assertFalse((self.base / "expired").exists())
+                self.reboot.assert_not_called()
 
     def test_confirm_disarms_timeout_and_preserves_fallback(self):
         self.invoke("--mark-successful")
