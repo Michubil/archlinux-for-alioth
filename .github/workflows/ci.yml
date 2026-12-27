@@ -27,7 +27,8 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 0
+          # PR merge parents include the base. A push can span many commits.
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
           persist-credentials: false
 
       - name: Select kernel builds
@@ -88,8 +89,8 @@ jobs:
           printf 'kernel_tag=%s\n' "$KERNEL_TAG" >> "$GITHUB_OUTPUT"
           printf 'kernel_commit=%s\n' "$KERNEL_COMMIT" >> "$GITHUB_OUTPUT"
           pacman -Q clang lld llvm python uv ccache > "$RUNNER_TEMP/toolchain.log"
+          printf 'ccache_prefix=ccache-v3-W%s-%s-%s\n' "$KBUILD_EXTRA_WARN" "$clang_ver" "$KERNEL_SERIES" >> "$GITHUB_OUTPUT"
           printf 'clang_ver=%s\n' "$clang_ver" >> "$GITHUB_OUTPUT"
-          printf 'JOBS=%s\n' "$(nproc)" >> "$GITHUB_ENV"
 
       - name: Restore Linux Stable bare cache
         id: linux-cache
@@ -139,9 +140,11 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: .ccache
-          key: ccache-v2-W${{ env.KBUILD_EXTRA_WARN }}-${{ steps.meta.outputs.kernel_commit }}-${{ steps.meta.outputs.clang_ver }}-${{ hashFiles('kernel/arch/arm64/configs/*.config', 'kernel/patches/*.patch') }}
+          key: ${{ steps.meta.outputs.ccache_prefix }}-${{ steps.meta.outputs.kernel_commit }}-${{ hashFiles('kernel/arch/arm64/configs/alioth.config', 'kernel/patches/*.patch') }}
           restore-keys: |
+            ${{ steps.meta.outputs.ccache_prefix }}-${{ steps.meta.outputs.kernel_commit }}-
             ccache-v2-W${{ env.KBUILD_EXTRA_WARN }}-${{ steps.meta.outputs.kernel_commit }}-${{ steps.meta.outputs.clang_ver }}-
+            ${{ steps.meta.outputs.ccache_prefix }}-
 
       - name: Build Alioth kernel
         env:
@@ -167,6 +170,8 @@ jobs:
 
       - name: Summarize build and compiler cache
         if: ${{ !cancelled() }}
+        env:
+          CACHE_KEY: ${{ steps.ccache.outputs.cache-matched-key }}
         run: |
           {
             printf '### Alioth kernel\n\n```text\n'
@@ -180,6 +185,7 @@ jobs:
               grep -E '^(Validated |Kernel bytes:|Kernel release |Elapsed )' "$RUNNER_TEMP/kernel.log" || true
             fi
             if [[ -d .ccache ]]; then
+              printf 'Restored ccache: %s\n' "${CACHE_KEY:-miss}"
               CCACHE_DIR="$PWD/.ccache" ccache --show-stats | tee "$RUNNER_TEMP/ccache.log"
             fi
             printf '```\n'

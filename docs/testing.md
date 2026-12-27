@@ -4,6 +4,8 @@
 
 Use the [Alioth quality gate](../.github/workflows/ci.yml) for branch protection. For kernel failures, download `alioth-diagnostics` for the available logs and resolved `.config`.
 
+The kernel job reports the restored cache key, compiler hit rates and build time in the job summary. It prefers a cache for the pinned commit, then falls back to the same Linux stable series, Clang version and warning mode. The production cache key excludes the profiling fragment. The source cache still requires an exact tag and commit match.
+
 Before pushing, run `./scripts/ci/check-revision --jj-base main@origin` to compare the working copy with the last fetched upstream branch. CI uses the same rule with the pull request or push base. For the same stable tag, the revision may never decrease and must increase for changes under `kernel/arch/arm64/configs/` or `kernel/patches/`. Manual dispatch and initial pushes without a base skip the comparison.
 
 After a kernel build, pass the build directory to `./scripts/ci/check-modules` (for example, `./scripts/ci/check-modules out/v7.4`). The kernel job checks permissions, compares the installed modules and dependency index with Kbuild, and repeats the A/B installer's `modinfo` lookup. The byte comparison assumes the standard unstripped, unsigned and uncompressed build.
