@@ -9,10 +9,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 defaults:
   run:
     shell: bash
@@ -64,6 +60,9 @@ jobs:
     name: Alioth kernel
     needs: checks
     if: needs.checks.outputs.kernel == 'true'
+    concurrency:
+      group: ${{ github.workflow }}-kernel-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     container: archlinux:base-devel
     timeout-minutes: 30
