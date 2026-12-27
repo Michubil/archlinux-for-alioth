@@ -79,6 +79,7 @@ stage_update() {
     install -m755 -t "$bundle" "$project/scripts/slots/stage-slot" \
         "$project/rootfs/overlay/usr/lib/alioth/alioth-"{mark-slot-successful,write-boot}
     install -m644 -t "$bundle" "$project/rootfs/overlay/usr/lib/systemd/system/alioth-trial."{timer,service}
+    install -m644 -t "$bundle" "$project/rootfs/overlay/usr/lib/tmpfiles.d/90-alioth-thp.conf"
 }
 
 assemble_boot_image() {

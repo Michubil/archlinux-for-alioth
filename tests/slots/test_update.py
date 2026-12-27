@@ -89,6 +89,23 @@ class StagingTest(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             STAGE["copy_modules"](source, dest)
 
+    def test_trial_adds_thp_policy_without_touching_local_overrides(self):
+        install = STAGE["install_thp_policy"]
+        policies = PROJECT / "rootfs/overlay/usr/lib/tmpfiles.d"
+        name = "90-alioth-thp.conf"
+        override = self.base / "etc/tmpfiles.d" / name
+        override.parent.mkdir(parents=True)
+        override.write_text("# local policy\n")
+        target = self.base / "usr/lib/tmpfiles.d" / name
+        with patch.dict(install.__globals__, BUNDLE=policies):
+            install(self.base)
+            self.assertEqual(target.read_bytes(), (policies / name).read_bytes())
+            self.assertEqual(override.read_text(), "# local policy\n")
+            target.write_text("# edited vendor policy\n")
+            with self.assertRaisesRegex(ValueError, "modified THP policy"):
+                install(self.base)
+            self.assertEqual(target.read_text(), "# edited vendor policy\n")
+
     def test_trial_units_migrate_only_matching_copies(self):
         install = STAGE["install_trial_units"]
         units = PROJECT / "rootfs/overlay/usr/lib/systemd/system"

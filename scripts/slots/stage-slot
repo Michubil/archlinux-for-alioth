@@ -172,6 +172,14 @@ def copy_modules(modules, dest, *, replace=False):
         run("chown", "-R", "--", "0:0", dest)
 
 
+def install_thp_policy(root):
+    policy = BUNDLE / "90-alioth-thp.conf"
+    target = local_path(root, f"usr/lib/tmpfiles.d/{policy.name}")
+    if target.exists() and not filecmp.cmp(policy, target, shallow=False):
+        raise ValueError(f"review modified THP policy: {target}")
+    run("install", "-Dm644", "--", policy, target)
+
+
 def install_trial(root, release):
     dest = local_path(root, f"usr/lib/modules/{release}")
     copy_modules(BUNDLE / "modules" / release, dest, replace=True)
@@ -181,6 +189,7 @@ def install_trial(root, release):
 
     helpers = local_path(root, "usr/lib/alioth")
     run("install", "-Dm755", "-t", helpers, MARKER, WRITER)
+    install_thp_policy(root)
     install_trial_units(root)
     run("sync", "-f", root)
 

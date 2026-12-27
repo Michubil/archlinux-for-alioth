@@ -46,6 +46,8 @@ After authorizing the inactive boot write, run on the handset.
 umount /run/alioth-top
 ```
 
+The candidate receives the [THP policy](../rootfs/overlay/usr/lib/tmpfiles.d/90-alioth-thp.conf) under `/usr/lib/tmpfiles.d/` for the next boot, including on a kernel-only slot update. A local file of the same name under `/etc/tmpfiles.d/` retains precedence. A modified copy under `/usr/lib/tmpfiles.d/` stops publication for review.
+
 The update installs the trial timer and service in `/usr/lib/systemd/system/`. In the candidate snapshot, matching copies from older installations in `/etc/systemd/system/` are removed. A differing copy stops publication before the boot partition is written so you can review the override.
 
 Publication replaces the candidate's module directory for this release, enables the confirmation timer, syncs the filesystem, writes and verifies the inactive boot image, then publishes the root. If `@slot_a` already exists, inspect it before passing `--replace-inactive`. The exchange leaves the displaced inactive root at `@slot_a.new`. Review and remove that subvolume separately before preparing another A update. No automatic pruning occurs.
