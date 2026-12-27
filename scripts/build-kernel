@@ -88,7 +88,8 @@ build() {
     run clang --version
     run ld.lld --version
     cd "$kernel_source"
-    run env KCONFIG_WARN_UNKNOWN_SYMBOLS=1 KCONFIG_WERROR=1 \
+    # merge_config.sh invokes make directly to build the host Kconfig tools.
+    MAKEFLAGS=${MAKEFLAGS:--j$jobs} run env KCONFIG_WARN_UNKNOWN_SYMBOLS=1 KCONFIG_WERROR=1 \
         scripts/kconfig/merge_config.sh -n -s -O "$kbuild" "${kernel_fragments[@]}"
     check_boot_builtins "$KCONFIG_CONFIG"
 
