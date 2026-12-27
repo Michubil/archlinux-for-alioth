@@ -9,7 +9,7 @@ On 2026-12-27, slot B booted `7.4.0-2-alioth` #3 (Build ID `0c7eeba3d4aaf6d0cb1f
 `systemd` reached `running` with zero failed units, zero error-level journal entries and 42 loaded modules; `/proc/iomem` confirmed kernel code at `0xa0200000` without alignment warnings, and GPU (`renderD128`), VPU (`video0`, `video1`) and DSP (`fastrpc-adsp`, `fastrpc-cdsp`) nodes registered.
 
 - **Verified kernel optimizations** — `dmesg` reported `CPU features: detected: Common not Private translations`; `cpuidle` defaulted to `teo`, `workqueue.power_efficient` to `Y`, `net.core.default_qdisc` to `fq` with `bbr`, and THP to `enabled=[madvise]`, `defrag=[defer]`, `shmem_enabled=[never]` (`1,281` hugepage fault allocations and `29` collapses with `0` fallbacks and `0` compaction stalls).
-- **Benchmarking summary** — Comparing `7.4.0-alioth` (`generic`) against `-mtune=cortex-a77` showed no clear net gain, so CPU-specific tuning was dropped. On `7.4.0-2-alioth`, `teo` kept `policy7` at its `844.8 MHz` floor during idle, and local DNS and container HTTP median/P95 latencies improved relative to the `7.4.0-alioth` baseline.
+- **CPU tuning** — Comparing `7.4.0-alioth` (`generic`) against `-mtune=cortex-a77` showed no clear net gain, so CPU-specific tuning was dropped.
 
 Earlier on 2026-12-24, slot B booted `7.4.0-alioth-production` #4 after an authorized in-place update from `7.3.8-alioth-production` #6.
 Readback of the 10,645,504-byte `boot_b` image matched staging, as did all 55 modules and their indices.
@@ -26,6 +26,22 @@ The previous module tree remained installed. This boot did not exercise the [A/B
 
 PM8150B logged `fuel gauge history unavailable: -34`. The 19-byte history cell starts at SDAM offset `0x80`.
 [Patch 0005](../../kernel/patches/0005-nvmem-qcom-spmi-sdam-match-nvmem-size-to-raw-register-offsets.patch) corrects the provider's address window. Its effect on this handset remains unverified.
+
+## Linux 7.4 idle and service measurements
+
+On December 27, `7.4.0-2-alioth` ran one 60-second idle trial each with `menu` and `teo`, in that order. All 13 samples of `policy7` with `teo` read 844.8 MHz. With `menu`, the median was also 844.8 MHz and the maximum was 1632 MHz. Five-second sampling can miss short frequency changes. These readings cannot establish power savings.
+
+The December 26 baseline used `7.4.0-alioth` (generic). The December 27 run used `7.4.0-2-alioth`. Both runs used loopback and excluded the first five requests per service. DNS queried the local cache over UDP. Each HTTP request opened a fresh connection to a container's published port, fetched `/` and read up to 4096 response bytes.
+
+| Service | Samples per run | Dec 26 median (ms) | Dec 26 P95 (ms) | Dec 27 median (ms) | Dec 27 P95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Cached DNS | 115 | 0.980 | 1.515 | 0.683 | 0.924 |
+| Gitea | 30 | 9.941 | 46.769 | 9.621 | 12.719 |
+| Miniflux | 30 | 18.608 | 56.605 | 18.054 | 38.227 |
+| OpenList | 30 | 9.324 | 18.215 | 2.762 | 6.880 |
+| Vaultwarden | 30 | 9.795 | 23.048 | 2.974 | 6.212 |
+
+Several kernel settings changed together. These two runs cannot isolate the effect of any one setting or predict Wi-Fi latency.
 
 ## Device and storage
 
