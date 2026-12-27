@@ -12,11 +12,13 @@ git clone https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git sourc
 
 The [kernel builder](../scripts/build-kernel) loads the DT schema environment and verifies the [pinned tag and commit](../alioth.conf). If the tag is missing from an existing checkout, fetch it with `source alioth.conf && git -C sources/linux fetch origin tag "$KERNEL_TAG"`.
 
-Set `JOBS` to limit parallelism or `CCACHE=1` to reuse compiler outputs.
+The builder uses `nproc` workers by default. Set `JOBS` to limit checkout and compilation parallelism. To reuse compiler outputs across clean builds, install `ccache` and set `CCACHE=1`.
 
 ```bash
 ./scripts/build-kernel
 ```
+
+For incremental builds, keep `out/<tag>/` and rerun the same command. The builder applies patches in a temporary Git index and updates only changed source files. Kbuild schedules the board DTB, schema database, kernel and modules together. DTB validation runs after compilation and must pass before modules are installed.
 
 ## Boot image prerequisites
 

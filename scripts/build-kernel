@@ -19,6 +19,16 @@ check_kernel_source() {
         die "Finish or move local worktree edits before building: $kernel_source"
 }
 
+patched_tree() (
+    # Apply the whole series to the pinned commit without rewriting unchanged sources.
+    export GIT_INDEX_FILE="$state_stage/index"
+    git -C "$kernel_source" read-tree "$kernel_commit" || exit
+    if (( $# )); then
+        git -C "$kernel_source" apply --cached -- "$@" || exit
+    fi
+    git -C "$kernel_source" write-tree
+)
+
 script=$(realpath -e -- "${BASH_SOURCE[0]}")
 project=${script%/*/*}
 source "$project/scripts/lib/config.sh"
@@ -28,7 +38,7 @@ source "$project/scripts/kernel/build-state.sh"
 source "$project/scripts/kconfig/profile.sh"
 
 [[ $# -eq 0 ]] || die "Usage: ${0##*/}"
-jobs=${JOBS:-16}
+jobs=${JOBS:-$(nproc)}
 [[ $jobs =~ ^[1-9][0-9]*$ ]] || die 'JOBS must be a positive integer'
 
 load_config
@@ -37,7 +47,7 @@ use_dtschema
 
 for tool in git flock gzip make clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy \
     llvm-objdump llvm-readelf llvm-strip bc bison flex pkg-config depmod \
-    sha256sum python3 dt-mk-schema dt-validate; do
+    cmp sha256sum python3 dt-mk-schema dt-validate; do
     command -v "$tool" >/dev/null || die "Required build tool missing: $tool"
 done
 if [[ ${CCACHE:-0} == 1 ]]; then
@@ -57,7 +67,8 @@ mkdir -p "$kbuild"
 
 build() {
     local started=$SECONDS
-    local dtb schema image kernel_release
+    local tree dtb schema image kernel_release
+    local bindings=Documentation/devicetree/bindings
     local -a patches kbuild_make
 
     shopt -s nullglob
@@ -65,13 +76,11 @@ build() {
     trap cleanup EXIT
 
     if [[ ! -e $kernel_source ]]; then
-        run git -C "$upstream" worktree add --detach "$kernel_source" "$tag_ref"
+        run git -C "$upstream" worktree add --detach --no-checkout "$kernel_source" "$tag_ref"
     fi
     check_kernel_source
-    run git -C "$kernel_source" reset --hard --quiet "$kernel_commit"
-    if ((${#patches[@]})); then
-        run git -C "$kernel_source" apply --index -- "${patches[@]}"
-    fi
+    tree=$(patched_tree "${patches[@]}")
+    run git -C "$kernel_source" -c checkout.workers="$jobs" read-tree -m -u "$tree"
 
     export ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION="$kernel_localversion"
     export KCONFIG_CONFIG="$kbuild/.config"
@@ -87,15 +96,22 @@ build() {
     if [[ ${CCACHE:-0} == 1 ]]; then
         kbuild_make+=("CC=ccache clang")
     fi
-    run "${kbuild_make[@]}" "$KERNEL_DTB" dt_binding_schemas
-    schema=$kbuild/Documentation/devicetree/bindings/processed-schema.json
+    # Kbuild's list of current YAML prerequisites omits deleted bindings.
+    schema=$kbuild/$bindings/processed-schema.json
+    git rev-parse --verify "$tree:$bindings" > "$state_stage/schema-inputs"
+    dt-mk-schema --version >> "$state_stage/schema-inputs"
+    if ! cmp -s "$state_stage/schema-inputs" "$schema.inputs"; then
+        rm -f -- "$schema"
+    fi
+    rm -f -- "$schema.inputs"
+    run "${kbuild_make[@]}" "$KERNEL_DTB" dt_binding_schemas Image modules
     dtb=$kbuild/arch/arm64/boot/dts/$KERNEL_DTB
     run python3 "$project/scripts/dtc/check-dtb" "$dtb" \
         "$schema" "${KERNEL_DTB_COMPATIBLE[@]}" \
         --requirements "$project/$KERNEL_DTB_REQUIREMENTS" \
         --require-schema "${KERNEL_DTB_REQUIRED_SCHEMAS[@]}"
+    mv -T -- "$state_stage/schema-inputs" "$schema.inputs"
     ln -sfnT --relative "$schema" "$output/processed-schema.json"
-    run "${kbuild_make[@]}" Image modules
 
     image=$kbuild/arch/arm64/boot/Image
     wrap_kernel_image "$image" > /dev/null
