@@ -16,7 +16,7 @@ defaults:
 jobs:
   checks:
     name: Alioth static checks
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     container: archlinux:base-devel
     timeout-minutes: 10
     outputs:
@@ -63,7 +63,7 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-kernel-${{ github.ref }}
       cancel-in-progress: true
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     container: archlinux:base-devel
     timeout-minutes: 30
     env:
@@ -213,7 +213,7 @@ jobs:
     name: Alioth quality gate
     needs: [checks, kernel]
     if: always()
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     steps:
       - name: Require all selected checks
         env:
