@@ -32,15 +32,6 @@ jobs=${JOBS:-16}
 
 load_config
 select_kernel_profile
-case ${KCFLAGS-} in
-    *-mtune=*|*-mcpu=*|*-march=*) die 'Use KERNEL_CPU_TUNE instead of CPU or ISA flags in KCFLAGS' ;;
-esac
-if [[ $kernel_cpu_tune != generic ]]; then
-    export KCFLAGS="${KCFLAGS:+$KCFLAGS }-mtune=$kernel_cpu_tune"
-    for tool in llvm-modextract llvm-dis; do
-        command -v "$tool" >/dev/null || die "Required tuning tool missing: $tool"
-    done
-fi
 use_dtschema
 
 for tool in git flock gzip make clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy \
@@ -83,7 +74,7 @@ build() {
 
     export ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION="$kernel_localversion"
     export KCONFIG_CONFIG="$kbuild/.config"
-    printf 'Alioth Linux Stable %s, jobs %s, CPU tune %s\n' "$KERNEL_TAG" "$jobs" "$kernel_cpu_tune"
+    printf 'Alioth Linux Stable %s (rev %s), jobs %s\n' "$KERNEL_TAG" "$KERNEL_REVISION" "$jobs"
     run clang --version
     run ld.lld --version
     cd "$kernel_source"
@@ -104,12 +95,6 @@ build() {
         --require-schema "${KERNEL_DTB_REQUIRED_SCHEMAS[@]}"
     ln -sfnT --relative "$schema" "$output/processed-schema.json"
     run "${kbuild_make[@]}" Image modules
-
-    if [[ $kernel_cpu_tune != generic ]]; then
-        llvm-modextract -n 0 -o - "$kbuild/init/main.o" | llvm-dis -o - - |
-            grep -F "\"tune-cpu\"=\"$kernel_cpu_tune\"" >/dev/null ||
-            die "Missing $kernel_cpu_tune tuning in init/main.o bitcode"
-    fi
 
     image=$kbuild/arch/arm64/boot/Image
     wrap_kernel_image "$image" > /dev/null

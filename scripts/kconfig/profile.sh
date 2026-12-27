@@ -21,28 +21,18 @@ check_boot_builtins() {
 
 select_kernel_profile() {
     output=$project/out/$KERNEL_TAG
-    kernel_localversion=-alioth
+    kernel_localversion=-$KERNEL_REVISION-alioth
     kernel_fragments=("$project/kernel/arch/arm64/configs/alioth.config")
     case ${KERNEL_PROFILE-production} in
         production) ;;
         profiling)
             output+=/profiling
-            kernel_localversion=-profiling-alioth
+            kernel_localversion=-$KERNEL_REVISION-profiling-alioth
             kernel_fragments+=("$project/kernel/arch/arm64/configs/profiling.config")
             BOOT_REQUIRED_BUILTINS+=(PERF_EVENTS ARM_PMU HW_PERF_EVENTS ARM_PMUV3
                 CPU_FREQ_STAT SCHEDSTATS FTRACE EVENT_TRACING FUNCTION_TRACER
                 DYNAMIC_FTRACE FUNCTION_GRAPH_TRACER)
             ;;
         *) die 'KERNEL_PROFILE must be production or profiling' ;;
-    esac
-
-    kernel_cpu_tune=${KERNEL_CPU_TUNE-generic}
-    case $kernel_cpu_tune in
-        generic) ;;
-        cortex-a55|cortex-a77)
-            output+=/$kernel_cpu_tune
-            kernel_localversion="-$kernel_cpu_tune$kernel_localversion"
-            ;;
-        *) die 'KERNEL_CPU_TUNE must be generic, cortex-a55 or cortex-a77' ;;
     esac
 }

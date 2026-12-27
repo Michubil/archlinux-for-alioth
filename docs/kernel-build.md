@@ -31,7 +31,7 @@ Continue with the [installed system](system.md#host-build). Check the exit statu
 
 ## Upgrading Linux Stable
 
-Use the official tag spelling. The first 7.4 release uses `v7.4` for Git and output directories, and `7.4.0-alioth` for the kernel release and module directory. A maintenance release uses a tag such as `v7.4.1`.
+Use the official tag spelling. The first 7.4 release uses `v7.4` for Git and output directories, and `7.4.0-<rev>-alioth` (set via `KERNEL_REVISION` in [alioth.conf](../alioth.conf), e.g. `7.4.0-2-alioth`) for the kernel release and module directory. A maintenance release uses a tag such as `v7.4.1`.
 
 1. Confirm the Linux Stable remote with `git -C sources/linux remote get-url origin`. Fetch the candidate with `git -C sources/linux fetch origin tag v7.4`. Compare `git -C sources/linux rev-parse 'v7.4^{commit}'` with the peeled entry from `git -C sources/linux ls-remote origin 'refs/tags/v7.4^{}'`. Update the series, tag and commit together in [alioth.conf](../alioth.conf).
 2. Compare the old and new trees for each [board patch](board.md#local-kernel-patches), including the Alioth DTS carried by [0009](../kernel/patches/0009-arm64-dts-qcom-add-xiaomi-redmi-k40-alioth.patch). Check equivalent behavior even when a patch still applies. For example, 7.4 supplies the KMS helper through a different Kconfig selection. Check the [target records](research/target-unit.md) before carrying a workaround from another device. Keep the [compiled DTB checks](../kernel/dtb-requirements.toml) when retiring backports.
@@ -55,22 +55,9 @@ KERNEL_PROFILE=profiling ./scripts/build-kernel
 KERNEL_PROFILE=profiling ./scripts/build-boot-image
 ```
 
-For a rootfs build, pass `KERNEL_PROFILE=profiling` after `sudo` and before `./scripts/build-rootfs`. Slot image builds use the same profile variable with the usual `--slot` argument. The profiling build uses `out/<tag>/profiling/` and a distinct release (e.g. `7.4.0-profiling-alioth`). Keep its `kbuild/vmlinux` and modules for symbolization. Omit the variable to return to production.
+For a rootfs build, pass `KERNEL_PROFILE=profiling` after `sudo` and before `./scripts/build-rootfs`. Slot image builds use the same profile variable with the usual `--slot` argument. The profiling build uses `out/<tag>/profiling/` and a distinct release (e.g. `7.4.0-2-profiling-alioth`). Keep its `kbuild/vmlinux` and modules for symbolization. Omit the variable to return to production.
 
 The builder checks the effective configuration for Arm PMUv3, perf events, CPU frequency statistics, scheduler statistics, tracepoints and dynamic function and graph tracing. This does not install userspace `perf`, start a recording or relax access controls. PMU availability and supported events still depend on the handset. After an authorized boot, check `/sys/bus/event_source/devices/`, `/sys/devices/system/cpu/cpufreq/policy*/stats/time_in_state`, `/proc/schedstat` and `available_tracers` under the tracefs mount. Check `kernel.sched_schedstats` before interpreting scheduler counters. Use the same profile and tracing state on both sides of a performance comparison.
-
-## CPU tuning
-
-`KERNEL_CPU_TUNE` defaults to `generic` (no extra compiler flag). Use `cortex-a77` to tune for the performance cores or `cortex-a55` for a small-core comparison. Each build runs on **all** cores. Only `-mtune` changes; the kernel retains its arm64 ISA and register constraints. Do not supply `-mcpu`, `-march` or `-mtune` via `KCFLAGS`.
-
-```bash
-KERNEL_CPU_TUNE=cortex-a77 ./scripts/build-kernel
-KERNEL_CPU_TUNE=cortex-a77 ./scripts/build-boot-image
-```
-
-Pass the same tune and profile to all image builders, including after `sudo` for rootfs builds. Non-generic builds append the tune to the output directory and prepend it to the local version. For example, `KERNEL_PROFILE=profiling KERNEL_CPU_TUNE=cortex-a77` uses `out/v7.4/profiling/cortex-a77/` and `7.4.0-cortex-a77-profiling-alioth`. The default paths and releases are unchanged.
-
-Tuned builds use `llvm-modextract` and `llvm-dis` to check the `tune-cpu` attribute in `init/main.o` before publishing modules. This checks ThinLTO input, not the final instruction mix or performance. Compare against `generic` with the same profile, toolchain and workload, measuring both CPU clusters and sustained throughput before changing the default.
 
 ## Kernel configuration
 

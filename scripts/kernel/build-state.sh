@@ -4,7 +4,7 @@ kernel_inputs_hash() (
     cd -- "$project" || exit
     commit=$(git -C sources/linux rev-parse --verify "refs/tags/$KERNEL_TAG^{commit}") || exit
     {
-        printf 'tag=%s\ncommit=%s\ntune=%s\n' "$KERNEL_TAG" "$commit" "$kernel_cpu_tune"
+        printf 'tag=%s\ncommit=%s\nrev=%s\n' "$KERNEL_TAG" "$commit" "$KERNEL_REVISION"
         sha256sum -- scripts/build-kernel scripts/dtc/check-dtb scripts/dtc/*.sh scripts/boot/wrap-arm64-image \
             scripts/kernel/*.sh scripts/kconfig/*.sh scripts/lib/*.sh \
             alioth.conf "$KERNEL_DTB_REQUIREMENTS" "${kernel_fragments[@]#"$project/"}" \

@@ -19,6 +19,7 @@ load_config() {
     [[ $KERNEL_TAG =~ ^v([0-9]+\.[0-9]+)(\.[0-9]+)?$ ]] || die "Invalid KERNEL_TAG: $KERNEL_TAG"
     [[ $KERNEL_SERIES == "${BASH_REMATCH[1]}.y" ]] || die "$KERNEL_TAG is outside $KERNEL_SERIES"
     [[ $KERNEL_COMMIT =~ ^[0-9a-f]{40}$ ]] || die "Expected a full Linux Stable commit ID"
+    [[ $KERNEL_REVISION =~ ^[1-9][0-9]*$ ]] || die "Invalid KERNEL_REVISION: $KERNEL_REVISION"
     [[ $KERNEL_DTB =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+\.dtb$ ]] || die 'Invalid arm64 DTB target'
     [[ -n ${KERNEL_DTB_COMPATIBLE[0]:-} && -n ${KERNEL_DTB_REQUIRED_SCHEMAS[0]:-} ]] ||
         die 'Missing board compatible or required DTB schemas'
