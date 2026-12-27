@@ -2,7 +2,7 @@
 
 ## Host setup and build options
 
-Run these commands from the project root on x86_64 Arch Linux with Python 3.14 or newer. Keep the full Linux Stable checkout at `sources/linux/`. Skip the clone if it already exists.
+Run these commands from the project root on x86_64 Arch Linux with Bash 5.3+ and Python 3.14+. Keep the full Linux Stable checkout at `sources/linux/`. Skip the clone if it already exists.
 
 ```bash
 sudo pacman -S --needed base-devel git extra/clang extra/llvm extra/lld extra/bc kmod openssl python uv swig

@@ -10,7 +10,7 @@ After a kernel build, pass the build directory to `./scripts/ci/check-modules` (
 
 ## Local host checks
 
-Run the [static checks and regression tests](../scripts/check-project) from the repository root on Arch Linux with Python 3.14 or newer.
+Run the [static checks and regression tests](../scripts/check-project) from the repository root on Arch Linux with Bash 5.3+ and Python 3.14+.
 
 ```bash
 sudo pacman -S --needed actionlint lychee python ruff shellcheck systemd
