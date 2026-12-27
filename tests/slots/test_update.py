@@ -69,15 +69,18 @@ class StagingTest(unittest.TestCase):
                     files(self.base)
                 link.unlink()
 
-    def test_module_copy_normalizes_permissions_and_ownership(self):
-        source = self.base / "source"
-        dest = self.base / "installed"
+    def make_modules(self, source):
         (source / "kernel").mkdir(parents=True)
         (source / "kernel").chmod(0o777)
         for name in ("kernel/example.ko", "modules.dep", "modules.dep.bin"):
             path = source / name
             path.write_bytes(b"fixture")
             path.chmod(0o666)
+
+    def test_module_copy_normalizes_permissions_and_ownership(self):
+        source = self.base / "source"
+        dest = self.base / "installed"
+        self.make_modules(source)
         subprocess.run([STAGER, "copy-modules", source, dest], check=True, umask=0)
         for path in (dest, *dest.rglob("*")):
             info = path.stat()
@@ -191,30 +194,58 @@ exit 42
         self.assertEqual(result.returncode, 42, result.stderr)
 
     def test_prepare_then_publish_from_legacy_root(self):
-        stage = STAGE["stage"]
+        self.boot_image(CMDLINE)
+        modules = self.base / "modules"
+        self.make_modules(modules / RELEASE)
+        script = """
+            project=$PWD
+            source scripts/rootfs/stage-files.sh
+            stage_update "$@"
+        """
+        subprocess.run(
+            ["bash", "-euc", script, "bundle", self.base, modules, RELEASE],
+            cwd=PROJECT, check=True,
+        )
+        bundle = runpy.run_path(str(self.base / "update/stage-slot"))
+        stage = bundle["stage"]
         args = SimpleNamespace(slot="a", top=self.base, action="prepare", replace_inactive=False)
         candidate = self.base / "@slot_a.new"
         live = self.base / "@slot_a"
         calls = []
 
         def run(*command):
+            if command[0] in {"install", "chown", "systemctl"}:
+                STAGE["run"](*command)
+                return
             calls.append(command)
             if command[:3] == ("btrfs", "subvolume", "snapshot"):
                 (candidate / "etc").mkdir(parents=True)
                 (candidate / "etc/fstab").write_text("LABEL=arch-alioth / btrfs subvol=@ 0 0\n")
                 (candidate / "sbin").mkdir()
                 (candidate / "sbin/init").touch()
-            elif command[0] == STAGE["WRITER"]:
+            elif command[0] == bundle["WRITER"]:
                 self.assertFalse(live.exists())
                 self.assertEqual(command[2:], ("--slot", "_a", "--yes"))
+                lib = candidate / "usr/lib"
+                self.assertEqual((lib / "modules" / RELEASE / "kernel/example.ko").read_bytes(), b"fixture")
+                policy = Path("usr/lib/tmpfiles.d/90-alioth-thp.conf")
+                self.assertEqual((candidate / policy).read_bytes(), (PROJECT / "rootfs/overlay" / policy).read_bytes())
+                self.assertTrue((lib / "systemd/system/alioth-trial.service").is_file())
+                wants = candidate / "etc/systemd/system/sysinit.target.wants"
+                self.assertTrue((wants / "alioth-trial.timer").is_symlink())
+            elif command[0] != "sync":
+                self.fail(f"unexpected command {command}")
+
+        def modinfo(*command):
+            self.assertEqual(command[:5], ("modinfo", "-b", candidate, "-k", RELEASE))
+            return RELEASE
 
         with patch.dict(
             stage.__globals__,
-            image_release=lambda *_: RELEASE,
+            output=modinfo,
             check_source=lambda *_: "@",
             check_dtbo=lambda *_: None,
             check_snapshot=lambda *_: None,
-            install_trial=lambda *_: None,
             run=run,
         ):
             stage(args)
@@ -223,7 +254,7 @@ exit 42
             self.assertIn("subvol=@slot_a ", (candidate / "etc/fstab").read_text())
             args.action = "publish"
             stage(args)
-            self.assertEqual(calls[-2][0], STAGE["WRITER"])
+            self.assertEqual(calls[-2][0], bundle["WRITER"])
             self.assertTrue(live.exists())
             self.assertFalse(candidate.exists())
 

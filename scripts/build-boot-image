@@ -70,18 +70,6 @@ pack_kernel_payload() {
         die "Kernel payload ($payload_size bytes) exceeds ramdisk gap ($boot_window bytes)"
 }
 
-stage_update() {
-    local bundle=$stage/update
-    install -d "$bundle/modules"
-    ln "$stage/boot.img" "$bundle/boot.img"
-    python3 "$project/scripts/slots/stage-slot" copy-modules \
-        "$output/modules/lib/modules/$kernel_release" "$bundle/modules/$kernel_release"
-    install -m755 -t "$bundle" "$project/scripts/slots/stage-slot" \
-        "$project/rootfs/overlay/usr/lib/alioth/alioth-"{mark-slot-successful,write-boot}
-    install -m644 -t "$bundle" "$project/rootfs/overlay/usr/lib/systemd/system/alioth-trial."{timer,service}
-    install -m644 -t "$bundle" "$project/rootfs/overlay/usr/lib/tmpfiles.d/90-alioth-thp.conf"
-}
-
 assemble_boot_image() {
     local cmdline=$1 tools=$2
     local start=$SECONDS
@@ -145,7 +133,7 @@ pack_boot_image() {
     trap 'rm -rf -- "$stage"' EXIT
     assemble_boot_image "$cmdline" "$tools" "$@" 2>&1 | tee "$stage/build.log"
     if [[ -n $slot ]]; then
-        stage_update
+        stage_update "$stage" "$output/modules/lib/modules" "$kernel_release"
     fi
     publish_directory "$stage" "$destination"
     printf 'Boot image at %s\n' "$destination/boot.img"

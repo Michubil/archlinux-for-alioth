@@ -15,7 +15,9 @@ sudo pacman -S --needed actionlint lychee python ruff shellcheck systemd
 ./scripts/check-project
 ```
 
-Host regressions use sample firmware in a temporary root. [Kernel validation](kernel-build.md#build-checks) uses the compiled outputs. Full images require [local firmware and packaging tools](kernel-build.md#boot-image-prerequisites). Driver initialization and workload results require device evidence.
+Host regressions use sample firmware in a temporary root. The A/B regression packs a sample boot image and modules with the production bundler. It runs the bundled installer and checks the candidate root before the simulated boot write. Btrfs snapshots, module metadata queries and device access are simulated.
+
+[Kernel validation](kernel-build.md#build-checks) uses the compiled outputs. Full images require [local firmware and packaging tools](kernel-build.md#boot-image-prerequisites). Driver initialization and workload results require device evidence.
 
 ## Device acceptance
 
