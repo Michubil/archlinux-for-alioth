@@ -12,6 +12,16 @@ kernel_inputs_hash() (
     } | sha256sum | awk '{print $1}'
 )
 
+read_kernel_release() {
+    local version=${KERNEL_TAG#v}
+    if [[ $version != *.*.* ]]; then
+        version+=.0
+    fi
+    kernel_release=$(< "$kbuild/include/config/kernel.release")
+    [[ $kernel_release == "$version$kernel_localversion" ]] ||
+        die "Expected kernel release $version$kernel_localversion, found $kernel_release"
+}
+
 check_kernel_build() {
     local file expected actual
     [[ -s $state ]] || die 'No completed kernel build. Run scripts/build-kernel.'
@@ -20,7 +30,7 @@ check_kernel_build() {
         "$output/linux/scripts/gen_initramfs.sh"; do
         [[ -s $file && ! -L $file ]] || die "Missing kernel artifact: $file"
     done
-    kernel_release=$(< "$kbuild/include/config/kernel.release")
+    read_kernel_release
     [[ -s $output/modules/lib/modules/$kernel_release/modules.dep.bin ]] ||
         die "Missing installed modules for $kernel_release"
     expected=$(< "$state")

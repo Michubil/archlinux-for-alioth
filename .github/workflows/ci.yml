@@ -49,6 +49,26 @@ jobs:
           printf 'kernel=%s\n' "$kernel" >> "$GITHUB_OUTPUT"
           printf 'Kernel builds requested: %s\n' "$kernel" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Check kernel revision for the current stable tag
+        if: steps.scope.outputs.kernel == 'true' && github.event_name != 'workflow_dispatch'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          [[ -n $BASE_SHA && ! $BASE_SHA =~ ^0+$ ]] || exit 0
+          base=$(git -c safe.directory="$PWD" show "$BASE_SHA:alioth.conf")
+          previous_tag=$(sed -n 's/^KERNEL_TAG=//p' <<< "$base")
+          previous_rev=$(sed -n 's/^KERNEL_REVISION=//p' <<< "$base")
+          source alioth.conf
+          [[ $previous_tag == "$KERNEL_TAG" && -n $previous_rev ]] || exit 0
+          [[ $previous_rev =~ ^[1-9][0-9]*$ && $KERNEL_REVISION =~ ^[1-9][0-9]*$ ]] || exit 1
+          changed=$(git -c safe.directory="$PWD" diff --name-only "$BASE_SHA" HEAD -- \
+            kernel/arch/arm64/configs kernel/patches)
+          if (( KERNEL_REVISION < previous_rev )) ||
+             { [[ -n $changed ]] && (( KERNEL_REVISION == previous_rev )); }; then
+            echo "::error::Increase KERNEL_REVISION for changed configs or patches on $KERNEL_TAG (base $previous_rev)"
+            exit 1
+          fi
+
       - name: Check scripts, workflow, image regressions and systemd units
         run: ./scripts/check-project
 

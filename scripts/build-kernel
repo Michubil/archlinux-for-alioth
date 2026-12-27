@@ -101,7 +101,7 @@ build() {
     wrap_kernel_image "$image" > /dev/null
     stat -c "Kernel bytes: raw=%s, ramdisk gap=$boot_window" "$image"
 
-    kernel_release=$(< "$kbuild/include/config/kernel.release")
+    read_kernel_release
     module_stage=$(mktemp -d "$output/.modules.XXXXXX")
     run "${kbuild_make[@]}" "INSTALL_MOD_PATH=$module_stage" modules_install
     [[ -f $module_stage/lib/modules/$kernel_release/modules.dep &&
