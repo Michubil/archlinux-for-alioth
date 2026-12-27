@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+
+"""Compare an unstripped Alioth module installation with its Kbuild output."""
+
+import argparse
+import filecmp
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+
+def check_modules(output):
+    kbuild = output / "kbuild"
+    release = (kbuild / "include/config/kernel.release").read_text().strip()
+    root = output.absolute() / "modules"
+    modules = root / "lib/modules" / release
+    expected = {
+        Path("kernel") / Path(obj).with_suffix(".ko")
+        for obj in (kbuild / "modules.order").read_text().splitlines()
+    }
+    if not expected:
+        sys.exit(f"No modules in {kbuild}/modules.order")
+    installed = set()
+    for path in (modules, *modules.rglob("*")):
+        mode = path.lstat().st_mode
+        if mode == (stat.S_IFDIR | 0o755):
+            continue
+        if mode != (stat.S_IFREG | 0o644):
+            sys.exit(f"Unexpected module tree entry: {stat.filemode(mode)} {path}")
+        if path.suffix == ".ko":
+            installed.add(path.relative_to(modules))
+
+    indexed = {Path(line.partition(":")[0]) for line in (modules / "modules.dep").read_text().splitlines()}
+    for name, paths in (("installation", installed), ("modules.dep", indexed)):
+        if paths != expected:
+            missing = sorted(map(str, expected - paths))
+            extra = sorted(map(str, paths - expected))
+            sys.exit(f"{name} differs from Kbuild: missing {missing}, extra {extra}")
+    for path in sorted(expected):
+        if not filecmp.cmp(kbuild / path.relative_to("kernel"), modules / path, shallow=False):
+            sys.exit(f"Installed module differs from Kbuild: {path}")
+
+    # Use the same indexed lookup as the A/B installer.
+    vermagic = subprocess.check_output(
+        ["modinfo", "-b", root, "-k", release, "-F", "vermagic", "pkcs8_key_parser"], text=True,
+    ).strip()
+    if vermagic.partition(" ")[0] != release:
+        sys.exit(f"Expected {release}, got vermagic {vermagic!r}")
+    print(f"Validated {len(expected)} installed modules for {release}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path, help="Kernel build directory containing kbuild/ and modules/")
+    check_modules(parser.parse_args().output)

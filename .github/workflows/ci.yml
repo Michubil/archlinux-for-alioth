@@ -43,7 +43,7 @@ jobs:
           if [[ $GITHUB_EVENT_NAME != workflow_dispatch && -n $BASE_SHA ]] &&
             git -c safe.directory="$PWD" diff --quiet "$BASE_SHA" HEAD -- \
               alioth.conf kernel scripts/build-kernel scripts/kernel scripts/kconfig scripts/dtc \
-              scripts/boot/wrap-arm64-image scripts/lib .github/workflows/ci.yml; then
+              scripts/boot/wrap-arm64-image scripts/ci/check-modules scripts/lib .github/workflows/ci.yml; then
             kernel=false
           fi
           printf 'kernel=%s\n' "$kernel" >> "$GITHUB_OUTPUT"
@@ -160,6 +160,11 @@ jobs:
           mkdir -p "$CCACHE_DIR"
           ccache --zero-stats
           ./scripts/build-kernel 2>&1 | tee "$RUNNER_TEMP/kernel.log"
+
+      - name: Verify installed modules against Kbuild
+        env:
+          TAG: ${{ steps.meta.outputs.kernel_tag }}
+        run: ./scripts/ci/check-modules "out/$TAG"
 
       - name: Summarize build and compiler cache
         if: ${{ !cancelled() }}
