@@ -69,7 +69,7 @@ The kernel requests panic on oops and a 10-second panic timeout. The system conf
 
 ## First boot and services
 
-System settings live in [rootfs/overlay](../rootfs/overlay/) with device [tools](../rootfs/overlay/usr/lib/alioth/). Check `zramctl`, `swapon --show` and `sysctl vm.swappiness vm.page-cluster` against the [swap](../rootfs/overlay/etc/systemd/zram-generator.conf) and [VM settings](../rootfs/overlay/usr/lib/sysctl.d/90-zram.conf) after boot.
+System settings live in [rootfs/overlay](../rootfs/overlay/) with device [tools](../rootfs/overlay/usr/lib/alioth/). Check `zramctl`, `swapon --show`, `sysctl vm.swappiness vm.page-cluster` and `/sys/kernel/mm/transparent_hugepage/{enabled,defrag,shmem_enabled}` against the [swap](../rootfs/overlay/etc/systemd/zram-generator.conf), [VM settings](../rootfs/overlay/usr/lib/sysctl.d/90-zram.conf) and [THP policy](../rootfs/overlay/usr/lib/tmpfiles.d/90-alioth-thp.conf) after boot.
 
 The kernel provides `pkcs8_key_parser` for Arch’s boot-time module list. Check `modinfo pkcs8_key_parser` and `sysctl kernel.sysrq` after boot. The default mask of 16 allows keyboard SysRq sync only, matching systemd. Serial SysRq is disabled. Privileged writes to `/proc/sysrq-trigger` bypass the mask.
 
@@ -114,7 +114,7 @@ Expect `successful=1`, `retry=7` and `unbootable=0` on the active slot with matc
 
 The [A/B trial procedure](slot-updates.md) for paired kernel and root updates requires a USB host for slot activation. It cannot be completed over Wi-Fi alone. The commands below describe the legacy shared-root layout. Never install a different build over the running kernel's module directory when the release strings match.
 
-For an authorized kernel upgrade on an existing Btrfs installation, leave `userdata` in place. Use `boot-image/boot.img` and the complete `modules/lib/modules/<kernelrelease>/` tree from the same `out/<tag>/` build. Read the release from `kbuild/include/config/kernel.release`. For tag `v7.4` it is `7.4.0-alioth`.
+For an authorized kernel upgrade on an existing Btrfs installation, leave `userdata` in place. Use `boot-image/boot.img` and the complete `modules/lib/modules/<kernelrelease>/` tree from the same `out/<tag>/` build. Read the release from `kbuild/include/config/kernel.release` (for example `7.4.0-2-alioth`).
 
 Install that directory under `/usr/lib/modules/` on the existing root before activating the new slot. Include the dependency indices and retain the previous release for rollback. After boot, check that `uname -r` matches the staged directory and verify [GPU, VPU and DSP](testing.md#functional-hardware) separately. USB and Wi-Fi use built-in drivers, so working SSH alone cannot confirm module compatibility.
 

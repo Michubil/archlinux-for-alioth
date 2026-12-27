@@ -1,11 +1,17 @@
 # Redmi K40 handset observations
 
-These observations cover one China Redmi K40 (`M2012K11AC`, `alioth`, [firmware `OS1.0.3.0.TKHCNXM`](hardware.md)) from 2026-12-09 to 2026-12-26.
+These observations cover one China Redmi K40 (`M2012K11AC`, `alioth`, [firmware `OS1.0.3.0.TKHCNXM`](hardware.md)) from 2026-12-09 to 2026-12-27.
 For operating procedures see [system installation and recovery](../system.md) and [A/B updates](../slot-updates.md).
 
 ## Latest recorded boot
 
-On 2026-12-24, slot B booted `7.4.0-alioth-production` #4 after an authorized in-place update from `7.3.8-alioth-production` #6.
+On 2026-12-27, slot B booted `7.4.0-2-alioth` #3 (Build ID `0c7eeba3d4aaf6d0cb1f426495dce44dcf566b30`) after an authorized in-place update with matching modules and readback verification on `boot_b`.
+`systemd` reached `running` with zero failed units, zero error-level journal entries and 42 loaded modules; `/proc/iomem` confirmed kernel code at `0xa0200000` without alignment warnings, and GPU (`renderD128`), VPU (`video0`, `video1`) and DSP (`fastrpc-adsp`, `fastrpc-cdsp`) nodes registered.
+
+- **Verified kernel optimizations** — `dmesg` reported `CPU features: detected: Common not Private translations`; `cpuidle` defaulted to `teo`, `workqueue.power_efficient` to `Y`, `net.core.default_qdisc` to `fq` with `bbr`, and THP to `enabled=[madvise]`, `defrag=[defer]`, `shmem_enabled=[never]` (`1,281` hugepage fault allocations and `29` collapses with `0` fallbacks and `0` compaction stalls).
+- **Benchmarking summary** — Comparing `7.4.0-alioth` (`generic`) against `-mtune=cortex-a77` showed no clear net gain, so CPU-specific tuning was dropped. On `7.4.0-2-alioth`, `teo` kept `policy7` at its `844.8 MHz` floor during idle, and local DNS and container HTTP median/P95 latencies improved relative to the `7.4.0-alioth` baseline.
+
+Earlier on 2026-12-24, slot B booted `7.4.0-alioth-production` #4 after an authorized in-place update from `7.3.8-alioth-production` #6.
 Readback of the 10,645,504-byte `boot_b` image matched staging, as did all 55 modules and their indices.
 The previous module tree remained installed. This boot did not exercise the [A/B trial and rollback path](../slot-updates.md).
 
