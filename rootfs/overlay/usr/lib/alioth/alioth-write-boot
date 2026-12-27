@@ -34,9 +34,10 @@ magic=$(head -c 8 "$IMG")
 size=$(stat -Lc %s "$IMG")
 ((size > 0 && size <= PART_SIZE)) || die "Image size $size is outside (0, $PART_SIZE]"
 
+writer=$(realpath -e -- "${BASH_SOURCE[0]}")
 exec 9>/run/alioth-gpt.lock
 flock 9
-active_slot=$(/usr/lib/alioth/alioth-mark-slot-successful --print-active)
+active_slot=$("${writer%/*}/alioth-mark-slot-successful" --check-source)
 [[ $active_slot == _a || $active_slot == _b ]] || die "Invalid active slot suffix"
 [[ $SLOT != "$active_slot" ]] || die "Refusing to flash the active slot (boot$active_slot)"
 

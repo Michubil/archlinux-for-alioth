@@ -5,6 +5,8 @@ import subprocess
 import tempfile
 import unittest
 import zlib
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -104,6 +106,29 @@ class StagingTest(unittest.TestCase):
         with patch.dict(check.__globals__, output=lambda *_: "_a"):
             with self.assertRaisesRegex(ValueError, "inactive slot"):
                 check("a", self.base)
+
+    def test_writer_requires_bundled_source_check_even_with_yes(self):
+        source = PROJECT / "rootfs/overlay/usr/lib/alioth/alioth-write-boot"
+        writer = self.base / source.name
+        writer.write_text(
+            source.read_text()
+            .replace("$EUID", "0")
+            .replace("/run/alioth-gpt.lock", "gpt.lock")
+            .replace("/dev/disk/by-partlabel/", "devices/")
+        )
+        marker = self.base / "alioth-mark-slot-successful"
+        marker.write_text("""#!/bin/sh
+[ "$1" = --check-source ] || exit 2
+flock -n gpt.lock true && exit 3
+echo _a
+exit 42
+""")
+        marker.chmod(0o755)
+        image = self.boot_image(CMDLINE)
+        result = subprocess.run(
+            ["bash", writer, image, "--slot", "_b", "--yes"], cwd=self.base, capture_output=True, check=False,
+        )
+        self.assertEqual(result.returncode, 42, result.stderr)
 
     def test_prepare_then_publish_from_legacy_root(self):
         stage = STAGE["stage"]
@@ -284,13 +309,23 @@ class TrialTest(unittest.TestCase):
             self.invoke("--mark-successful")
         self.reboot.assert_not_called()
 
-    def test_refuse_partial_gpt_or_unconfirmed_source(self):
+    def test_source_requires_both_success_and_no_trial(self):
+        self.disk.write_bytes(disk_image(active=0x7C000000000000))
         with self.assertRaisesRegex(ValueError, "confirm"):
             self.invoke("--check-source")
+        self.trial.unlink()
+        with redirect_stdout(StringIO()) as output:
+            self.invoke("--check-source")
+        self.assertEqual(output.getvalue(), "_a\n")
+        self.disk.write_bytes(disk_image())
+        with self.assertRaisesRegex(ValueError, "confirm"):
+            self.invoke("--check-source")
+
+    def test_refuse_partial_gpt(self):
         disk = disk_image()
         disk[10 * 4096 :] = disk_image(fallback=0x71000000000000)[10 * 4096 :]
         self.disk.write_bytes(disk)
-        for mode in ("--mark-successful", "--expire-trial", "--print-active"):
+        for mode in ("--mark-successful", "--expire-trial", "--print-active", "--check-source"):
             with self.assertRaisesRegex(ValueError, "differ"):
                 self.invoke(mode)
         self.assertEqual(self.disk.read_bytes(), disk)
