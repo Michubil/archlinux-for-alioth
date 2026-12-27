@@ -69,6 +69,26 @@ class StagingTest(unittest.TestCase):
                     files(self.base)
                 link.unlink()
 
+    def test_module_copy_normalizes_permissions_and_ownership(self):
+        source = self.base / "source"
+        dest = self.base / "installed"
+        (source / "kernel").mkdir(parents=True)
+        (source / "kernel").chmod(0o777)
+        for name in ("kernel/example.ko", "modules.dep", "modules.dep.bin"):
+            path = source / name
+            path.write_bytes(b"fixture")
+            path.chmod(0o666)
+        subprocess.run([STAGER, "copy-modules", source, dest], check=True, umask=0)
+        for path in (dest, *dest.rglob("*")):
+            info = path.stat()
+            self.assertEqual(stat.S_IMODE(info.st_mode), 0o755 if path.is_dir() else 0o644)
+            self.assertEqual(info.st_uid, os.geteuid())
+            if not os.geteuid():
+                self.assertEqual(info.st_gid, 0)
+        self.assertEqual((dest / "kernel/example.ko").read_bytes(), b"fixture")
+        with self.assertRaises(FileExistsError):
+            STAGE["copy_modules"](source, dest)
+
     def test_trial_units_migrate_only_matching_copies(self):
         install = STAGE["install_trial_units"]
         units = PROJECT / "rootfs/overlay/usr/lib/systemd/system"

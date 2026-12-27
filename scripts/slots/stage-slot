@@ -154,22 +154,27 @@ def module_files(modules: Path) -> list[str]:
     return files
 
 
-def install_trial(root, release):
-    modules = BUNDLE / "modules" / release
-    dest = local_path(root, f"usr/lib/modules/{release}")
+def copy_modules(modules, dest, *, replace=False):
     if modules.is_symlink() or not modules.is_dir():
         raise ValueError("expected a module directory")
     files = module_files(modules)
     if "modules.dep.bin" not in files or "modules.dep" not in files or not os.path.getsize(modules / "modules.dep"):
         raise ValueError("incomplete module indices")
-    if dest.exists():
+    if replace and dest.exists():
         shutil.rmtree(dest)
-    else:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-    modules.copy(dest, follow_symlinks=False, preserve_metadata=True)
+    dest.mkdir(parents=True)
+    dest.chmod(0o755)
     for file in files:
-        if not filecmp.cmp(os.path.join(modules, file), os.path.join(dest, file), shallow=False):
+        run("install", "-Dm644", "--", modules / file, dest / file)
+        if not filecmp.cmp(modules / file, dest / file, shallow=False):
             raise ValueError(f"module staging mismatch: {file}")
+    if os.geteuid() == 0:
+        run("chown", "-R", "--", "0:0", dest)
+
+
+def install_trial(root, release):
+    dest = local_path(root, f"usr/lib/modules/{release}")
+    copy_modules(BUNDLE / "modules" / release, dest, replace=True)
     vermagic = output("modinfo", "-b", root, "-k", release, "-F", "vermagic", "pkcs8_key_parser")
     if vermagic.partition(" ")[0] != release:
         raise ValueError("module release mismatch")
@@ -248,6 +253,9 @@ def main():
     check.add_argument("image", type=Path)
     check.add_argument("cmdline")
     check.add_argument("--slot", choices=("a", "b"))
+    modules = actions.add_parser("copy-modules", allow_abbrev=False)
+    modules.add_argument("source", type=Path)
+    modules.add_argument("destination", type=Path)
     for action in ("plan", "prepare", "publish"):
         command = actions.add_parser(action, allow_abbrev=False)
         command.add_argument("--top", required=True, type=Path, help="Mounted Btrfs top level")
@@ -255,6 +263,10 @@ def main():
         if action == "publish":
             command.add_argument("--replace-inactive", action="store_true")
     args = parser.parse_args()
+    os.umask(0o022)
+    if args.action == "copy-modules":
+        copy_modules(args.source, args.destination)
+        return
     if args.action == "check-image":
         image_release(args.image, args.slot, args.cmdline)
         return

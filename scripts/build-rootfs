@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 022
 export LC_ALL=C
 
 script=$(realpath -e -- "${BASH_SOURCE[0]}")
@@ -143,8 +144,8 @@ CHROOT
 umount "$mnt/run" "$mnt/sys" "$mnt/proc" "$mnt/dev/pts" "$mnt/dev"
 ln -sfnT ../run/systemd/resolve/stub-resolv.conf "$mnt/etc/resolv.conf"
 
-install -d "$mnt/usr/lib/modules/$kernel_release"
-cp -a "$output/modules/lib/modules/$kernel_release/." "$mnt/usr/lib/modules/$kernel_release/"
+python3 "$project/scripts/slots/stage-slot" copy-modules \
+    "$output/modules/lib/modules/$kernel_release" "$mnt/usr/lib/modules/$kernel_release"
 stage_rootfs_files "$mnt" image
 
 printf '%s\n' "$hostname" > "$mnt/etc/hostname"

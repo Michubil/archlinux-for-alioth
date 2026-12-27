@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 022
 export LC_ALL=C
 
 script=$(realpath -e -- "${BASH_SOURCE[0]}")
@@ -73,7 +74,8 @@ stage_update() {
     local bundle=$stage/update
     install -d "$bundle/modules"
     ln "$stage/boot.img" "$bundle/boot.img"
-    cp -a -- "$output/modules/lib/modules/$kernel_release" "$bundle/modules/"
+    python3 "$project/scripts/slots/stage-slot" copy-modules \
+        "$output/modules/lib/modules/$kernel_release" "$bundle/modules/$kernel_release"
     install -m755 -t "$bundle" "$project/scripts/slots/stage-slot" \
         "$project/rootfs/overlay/usr/lib/alioth/alioth-"{mark-slot-successful,write-boot}
     install -m644 -t "$bundle" "$project/rootfs/overlay/usr/lib/systemd/system/alioth-trial."{timer,service}
@@ -104,6 +106,7 @@ assemble_boot_image() {
         --tags_offset "$BOOT_TAGS_OFFSET" --cmdline "$cmdline" \
         --kernel "$stage/Image.gz-dtb" --ramdisk "$stage/initramfs.cpio.gz" -o "$stage/boot.img"
 
+    chmod 0644 "$stage/boot.img"
     run python3 "$project/scripts/slots/stage-slot" check-image "$stage/boot.img" "$cmdline" "${@:3}"
     run unpack_bootimg --boot_img "$stage/boot.img" --out "$stage/unpacked"
     cmp "$stage/Image.gz-dtb" "$stage/unpacked/kernel"

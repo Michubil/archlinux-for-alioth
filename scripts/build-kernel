@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 022
 
 cleanup() {
     if [[ -n ${module_stage:-} ]]; then
@@ -107,6 +108,8 @@ build() {
         -s $module_stage/lib/modules/$kernel_release/modules.dep.bin ]] ||
         die "Missing module dependencies for $kernel_release"
     rm -- "$module_stage/lib/modules/$kernel_release/build"
+    find "$module_stage" -type d -exec chmod 0755 {} +
+    find "$module_stage" -type f -exec chmod 0644 {} +
     publish_directory "$module_stage" "$output/modules"
 
     printf 'Kernel release %s\n' "$kernel_release"
