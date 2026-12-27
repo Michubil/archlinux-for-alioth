@@ -62,7 +62,6 @@ ruff check --isolated --no-cache --target-version py314 \
     --select E4,E7,E9,F,I,B,UP,PLE,RET,RUF "${python_files[@]}"
 
 bash -n alioth.conf
-shellcheck -x -a -P "$project" --severity=info "${shell_files[@]}"
 
 units=("$unit_root"/usr/lib/systemd/system/*.{service,timer,path})
 install -Dm644 -t "$unit_root/usr/lib/systemd/system" /usr/lib/systemd/system/*.target
@@ -70,4 +69,13 @@ systemctl --root="$unit_root" --no-reload --quiet enable "${ROOTFS_SERVICES[@]}"
 systemd-analyze verify --root="$unit_root" --man=no --generators=no --recursive-errors=no \
     "${units[@]##*/}"
 
-python3 -B -m unittest discover -s tests
+# Run independent checks together and keep their diagnostics separate.
+python3 -B -m unittest discover -s tests > "$unit_root/tests.log" 2>&1 &
+tests_pid=$!
+lint_status=0
+tests_status=0
+shellcheck -x -a -P "$project" --severity=info "${shell_files[@]}" || lint_status=$?
+wait "$tests_pid" || tests_status=$?
+cat "$unit_root/tests.log"
+(( lint_status == 0 )) || exit "$lint_status"
+exit "$tests_status"
