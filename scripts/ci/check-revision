@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+
+import argparse
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+PROJECT = Path(__file__).resolve().parents[2]
+INPUTS = ("kernel/arch/arm64/configs", "kernel/patches")
+
+
+def read_version(config, *, allow_legacy=False):
+    tags = re.findall(r"^KERNEL_TAG=(v[0-9]+\.[0-9]+(?:\.[0-9]+)?)$", config, re.MULTILINE)
+    revisions = re.findall(r"^KERNEL_REVISION=(.*)$", config, re.MULTILINE)
+    if len(tags) != 1:
+        raise ValueError("expected a single KERNEL_TAG in alioth.conf")
+    if allow_legacy and not revisions:
+        return tags[0], 0
+    if len(revisions) != 1 or not re.fullmatch(r"[1-9][0-9]*", revisions[0]):
+        raise ValueError("expected a single positive KERNEL_REVISION in alioth.conf")
+    return tags[0], int(revisions[0])
+
+
+def check_revision(base, current, changed):
+    old_tag, old_rev = read_version(base, allow_legacy=True)
+    tag, rev = read_version(current)
+    if tag != old_tag:
+        return
+    if rev < old_rev:
+        raise ValueError(f"{tag} revision decreased from {old_rev} to {rev}")
+    if rev == old_rev and changed:
+        raise ValueError(f"increase KERNEL_REVISION above {old_rev} for {tag}. Changed inputs:\n{changed}")
+
+
+def output(*command):
+    return subprocess.check_output(command, cwd=PROJECT, text=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Check kernel revision changes against a base revision.")
+    base = parser.add_mutually_exclusive_group(required=True)
+    base.add_argument("--jj-base", help="Compare the working copy with this jj revision")
+    base.add_argument("--git-base", help="Compare HEAD with this Git commit in CI")
+    args = parser.parse_args()
+    if args.git_base is not None:
+        if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", args.git_base):
+            parser.error("--git-base requires a full commit ID")
+        git = ("git", "-c", f"safe.directory={PROJECT}")
+        old = output(*git, "show", f"{args.git_base}:alioth.conf")
+        current = output(*git, "show", "HEAD:alioth.conf")
+        changed = output(*git, "diff", "--name-only", args.git_base, "HEAD", "--", *INPUTS)
+    else:
+        old = output("jj", "file", "show", "-r", args.jj_base, "alioth.conf")
+        current = (PROJECT / "alioth.conf").read_text()
+        changed = output("jj", "diff", "--name-only", "--from", args.jj_base, "--", *INPUTS)
+    check_revision(old, current, changed.strip())
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(str(error))

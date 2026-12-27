@@ -1,9 +1,31 @@
+import runpy
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parents[2]
+check_revision = runpy.run_path(str(PROJECT / "scripts/ci/check-revision"))["check_revision"]
+
+
+class RevisionTest(unittest.TestCase):
+    def test_reuse_depends_on_stable_tag_and_changed_inputs(self):
+        base = "KERNEL_TAG=v7.4\nKERNEL_REVISION=2\n"
+        changed = "kernel/arch/arm64/configs/alioth.config"
+        with self.assertRaisesRegex(ValueError, "increase KERNEL_REVISION"):
+            check_revision(base, base, changed)
+        with self.assertRaisesRegex(ValueError, "decreased"):
+            check_revision(base, base.replace("=2", "=1"), "")
+        check_revision(base, base, "")
+        check_revision(base, base.replace("=2", "=3"), changed)
+        check_revision(base, "KERNEL_TAG=v7.4.1\nKERNEL_REVISION=1\n", changed)
+        check_revision("KERNEL_TAG=v7.4\n", base, changed)
+
+    def test_missing_or_ambiguous_current_revision_fails(self):
+        base = "KERNEL_TAG=v7.4\nKERNEL_REVISION=2\n"
+        for revision in ("", "KERNEL_REVISION=0", "KERNEL_REVISION=3\nKERNEL_REVISION=2"):
+            with self.subTest(revision=revision), self.assertRaisesRegex(ValueError, "KERNEL_REVISION"):
+                check_revision(base, f"KERNEL_TAG=v7.4\n{revision}", "")
 
 
 class KernelReleaseTest(unittest.TestCase):

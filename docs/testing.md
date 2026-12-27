@@ -4,6 +4,8 @@
 
 Use the [Alioth quality gate](../.github/workflows/ci.yml) for branch protection. For kernel failures, download `alioth-diagnostics` for the available logs and resolved `.config`.
 
+Before pushing, run `./scripts/ci/check-revision --jj-base main@origin` to compare the working copy with the last fetched upstream branch. CI uses the same rule with the pull request or push base. For the same stable tag, the revision may never decrease and must increase for changes under `kernel/arch/arm64/configs/` or `kernel/patches/`. Manual dispatch and initial pushes without a base skip the comparison.
+
 ## Local host checks
 
 Run the [static checks and regression tests](../scripts/check-project) from the repository root on Arch Linux with Python 3.14 or newer.
