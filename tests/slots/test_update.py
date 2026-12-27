@@ -106,6 +106,28 @@ class StagingTest(unittest.TestCase):
                 install(self.base)
             self.assertEqual(target.read_text(), "# edited vendor policy\n")
 
+    def test_trial_dropins_stop_install_before_migration(self):
+        install = STAGE["install_trial_units"]
+        units = PROJECT / "rootfs/overlay/usr/lib/systemd/system"
+        legacy = self.base / "etc/systemd/system/alioth-trial.timer"
+        legacy.parent.mkdir(parents=True)
+        (units / legacy.name).copy(legacy)
+        for directory in (
+            "etc/systemd/system/alioth-trial.timer.d",
+            "etc/systemd/system/alioth-trial.service.d",
+            "usr/lib/systemd/system/alioth-.service.d",
+        ):
+            with self.subTest(directory=directory), patch.dict(install.__globals__, BUNDLE=units):
+                dropin = self.base / directory / "override.conf"
+                dropin.parent.mkdir(parents=True)
+                dropin.write_text("[Unit]\nConditionPathExists=/skip-trial\n")
+                with self.assertRaisesRegex(ValueError, "trial unit drop-in"):
+                    install(self.base)
+                self.assertTrue(legacy.is_file())
+                self.assertTrue(dropin.is_file())
+                self.assertFalse((self.base / "usr/lib/systemd/system" / legacy.name).exists())
+                dropin.unlink()
+
     def test_trial_units_migrate_only_matching_copies(self):
         install = STAGE["install_trial_units"]
         units = PROJECT / "rootfs/overlay/usr/lib/systemd/system"

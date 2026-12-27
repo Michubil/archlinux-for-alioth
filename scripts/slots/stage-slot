@@ -120,11 +120,29 @@ def check_snapshot(path):
             raise ValueError(f"unmount {path} before publishing")
 
 
+def check_trial_dropins(root, unit):
+    for directory in (
+        "etc/systemd/system.control",
+        "etc/systemd/system",
+        "usr/local/lib/systemd/system",
+        "usr/lib/systemd/system",
+    ):
+        for name in (unit.name, f"alioth-{unit.suffix}"):
+            dropins = local_path(root, f"{directory}/{name}.d")
+            try:
+                for entry in dropins.iterdir():
+                    if entry.name.endswith(".conf"):
+                        raise ValueError(f"review trial unit drop-in: {entry}")
+            except FileNotFoundError:
+                continue
+
+
 def install_trial_units(root):
     units = local_path(root, "usr/lib/systemd/system")
     sources = (BUNDLE / "alioth-trial.timer", BUNDLE / "alioth-trial.service")
     legacy = []
     for source in sources:
+        check_trial_dropins(root, source)
         override = local_path(root, f"etc/systemd/system/{source.name}")
         if override.exists():
             if not filecmp.cmp(override, source, shallow=False):
