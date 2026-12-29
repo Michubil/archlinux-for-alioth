@@ -104,7 +104,7 @@ build() {
     dtb=$kbuild/arch/arm64/boot/dts/$KERNEL_DTB
     run python3 "$project/scripts/dtc/check-dtb" "$dtb" \
         "$schema" "${KERNEL_DTB_COMPATIBLE[@]}" \
-        --requirements "$project/$KERNEL_DTB_REQUIREMENTS" \
+        --requirements "$config_root/$KERNEL_DTB_REQUIREMENTS" \
         --require-schema "${KERNEL_DTB_REQUIRED_SCHEMAS[@]}"
     mv -T -- "$state_stage/schema-inputs" "$schema.inputs"
     ln -sfnT --relative "$schema" "$output/processed-schema.json"
@@ -130,7 +130,7 @@ build() {
 
 build_and_record() (
     local state=$output/kernel-build.state
-    local inputs_hash current_hash kernel_release
+    local inputs_hash current_hash kernel_release artifacts_hash
     state_stage=$(mktemp -d "$output/.kernel-build.XXXXXX")
     local module_stage=$state_stage/modules
     trap 'rm -rf -- "$state_stage"' EXIT
@@ -138,15 +138,15 @@ build_and_record() (
     trap 'exit 143' TERM
 
     exec 9>"$output/.build.lock"
-    flock 9
-    inputs_hash=$(kernel_inputs_hash)
+    lock_kernel_output
 
     rm -f -- "$state"
     build 2>&1 | tee "$output/build.log"
     current_hash=$(kernel_inputs_hash)
     [[ $current_hash == "$inputs_hash" ]] || die 'Kernel inputs changed during the build'
     read_kernel_release
-    printf '%s\n' "$inputs_hash" > "$state_stage/state"
+    artifacts_hash=$(kernel_artifacts_hash "$state_stage")
+    printf '%s %s\n' "$inputs_hash" "$artifacts_hash" > "$state_stage/state"
     publish_directory "$module_stage" "$output/modules"
     mv -T -- "$state_stage/state" "$state"
     printf 'Installed modules %s\n' "$output/modules/lib/modules/$kernel_release"

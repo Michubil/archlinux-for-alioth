@@ -89,4 +89,4 @@ The build writes to `out/<tag>/`.
 | `modules/lib/modules/<kernelrelease>/` | Staged modules and `depmod` indices |
 | `build.log`, `processed-schema.json` | Build output and processed DT schema database |
 
-Builds and packers share a lock per tag. If a packer reports missing or stale `kernel-build.state`, rebuild the kernel before packaging. A failed rebuild can leave older artifacts on disk.
+Builds and packers share a lock per tag and profile. Packaging verifies the recorded inputs, Image, DTB, effective configuration, release, initramfs tools and installed module tree against `kernel-build.state`. Rebuild after upgrading from the old state format or if a packer reports missing or changed artifacts. A failed rebuild can leave older artifacts on disk.
