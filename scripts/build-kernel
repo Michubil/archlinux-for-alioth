@@ -110,7 +110,7 @@ build() {
     ln -sfnT --relative "$schema" "$output/processed-schema.json"
 
     image=$kbuild/arch/arm64/boot/Image
-    wrap_kernel_image "$image" > /dev/null
+    wrap_kernel_image "$image" --check-only
     stat -c "Kernel bytes: raw=%s, ramdisk gap=$boot_window" "$image"
 
     read_kernel_release

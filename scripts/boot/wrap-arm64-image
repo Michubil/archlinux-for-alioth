@@ -1,33 +1,50 @@
 #!/usr/bin/env python3
 
+import argparse
+import os
+import shutil
 import struct
 import sys
 from pathlib import Path
+from typing import BinaryIO
 
 ALIGNMENT = 2 << 20
 HEADER = struct.Struct("<IIQQQQQQ4sI")
 
 
-def wrap(image: bytes, offset: int, window: int) -> bytes:
-    if len(image) < HEADER.size:
+def wrap(image: BinaryIO, offset: int, window: int, output: BinaryIO | None = None) -> None:
+    length = image.seek(0, os.SEEK_END)
+    image.seek(0)
+    original = image.read(HEADER.size)
+    if len(original) != HEADER.size:
         raise ValueError("truncated arm64 Image")
-    _, _, text, size, flags, _, _, _, magic, pe = HEADER.unpack_from(image)
+    _, _, text, size, flags, _, _, _, magic, pe = HEADER.unpack(original)
     if magic != b"ARM\x64" or pe or text or flags & 1:
         raise ValueError("expected a little-endian, non-EFI, zero-offset arm64 Image")
     if not 0 < offset < ALIGNMENT or offset % 4096:
         raise ValueError("invalid legacy arm64 offset")
     prefix = ALIGNMENT - offset
-    if not len(image) <= size <= window - prefix:
-        raise ValueError(f"invalid Image footprint: file={len(image)}, size={size}, available={window - prefix}")
+    if not length <= size <= window - prefix:
+        raise ValueError(f"invalid Image footprint: file={length}, size={size}, available={window - prefix}")
+    if output is None:
+        return
 
     branch = 0x14000000 | (prefix // 4)
     header = HEADER.pack(branch, 0, offset, prefix + size, flags, 0, 0, 0, magic, 0)
-    return header.ljust(prefix, b"\0") + image
+    output.write(header.ljust(prefix, b"\0"))
+    output.write(original)
+    shutil.copyfileobj(image, output, length=1 << 20)
 
 
 if __name__ == "__main__":
-    path, load, gap = sys.argv[1:]
+    parser = argparse.ArgumentParser(description="Check or wrap an arm64 Image for the Alioth bootloader.")
+    parser.add_argument("image", type=Path)
+    parser.add_argument("offset", type=lambda value: int(value, 0))
+    parser.add_argument("window", type=lambda value: int(value, 0))
+    parser.add_argument("--check-only", action="store_true", help="Inspect the header and file size without wrapping")
+    args = parser.parse_args()
     try:
-        sys.stdout.buffer.write(wrap(Path(path).read_bytes(), int(load, 0), int(gap, 0)))
-    except ValueError as exc:
+        with args.image.open("rb", buffering=0) as stream:
+            wrap(stream, args.offset, args.window, None if args.check_only else sys.stdout.buffer)
+    except (OSError, ValueError) as exc:
         sys.exit(str(exc))

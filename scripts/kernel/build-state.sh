@@ -92,5 +92,5 @@ prepare_image_build() {
 }
 
 wrap_kernel_image() {
-    python3 "$project/scripts/boot/wrap-arm64-image" "$1" "$BOOT_KERNEL_OFFSET" "$boot_window"
+    python3 "$project/scripts/boot/wrap-arm64-image" "$1" "$BOOT_KERNEL_OFFSET" "$boot_window" "${@:2}"
 }
