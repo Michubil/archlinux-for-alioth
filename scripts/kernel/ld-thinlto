@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+exec ld.lld --thinlto-cache-dir="$ALIOTH_LTO_CACHE" --thinlto-cache-policy=cache_size_bytes=1g \
+    --thinlto-jobs="$ALIOTH_LTO_JOBS" "$@"

@@ -14,6 +14,10 @@ The [kernel builder](../scripts/build-kernel) loads the DT schema environment an
 
 The builder uses `nproc` workers by default. Set `JOBS` to limit checkout and compilation parallelism. To reuse compiler outputs across clean builds, install `ccache` and set `CCACHE=1`.
 
+Set `THINLTO_CACHE=1` to reuse ThinLTO results across links. LLD stores the cache under `thinlto/` in the profile output directory with a 1 GiB pruning target. Each linker invocation uses the selected job count. To enable both caches, run `CCACHE=1 THINLTO_CACHE=1 ./scripts/build-kernel`.
+
+With either cache enabled, the build timestamp defaults to `SOURCE_DATE_EPOCH` or the pinned Linux commit time. An explicit `KBUILD_BUILD_TIMESTAMP` takes precedence.
+
 ```bash
 ./scripts/build-kernel
 ```

@@ -7,7 +7,7 @@ kernel_inputs_hash() (
     {
         printf 'tag=%s\ncommit=%s\nrev=%s\n' "$KERNEL_TAG" "$commit" "$KERNEL_REVISION"
         sha256sum -- scripts/build-kernel scripts/ci/check-modules scripts/dtc/check-dtb scripts/dtc/*.sh scripts/boot/wrap-arm64-image \
-            scripts/kernel/*.sh scripts/kconfig/*.sh scripts/lib/*.sh \
+            scripts/kernel/*.sh scripts/kernel/ld-thinlto scripts/kconfig/*.sh scripts/lib/*.sh \
             "${kernel_fragments[@]#"$project/"}" kernel/patches/*.patch || exit
         cd -- "$config_root" || exit
         sha256sum -- alioth.conf "$KERNEL_DTB_REQUIREMENTS"

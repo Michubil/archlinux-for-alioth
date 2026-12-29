@@ -62,7 +62,7 @@ kbuild=$output/kbuild
 mkdir -p "$kbuild"
 
 build() {
-    local started=$SECONDS
+    local started=$SECONDS epoch
     local tree dtb schema image kernel_release
     local bindings=Documentation/devicetree/bindings
     local -a patches kbuild_make
@@ -83,15 +83,26 @@ build() {
     run clang --version
     run ld.lld --version
     cd "$kernel_source"
+    kbuild_make=(make -C "$kernel_source" "O=$kbuild" "ARCH=$ARCH" "LLVM=$LLVM" "-j$jobs")
+    if [[ ${CCACHE:-0} == 1 ]]; then
+        kbuild_make+=("CC=ccache clang")
+    fi
+    if [[ ${THINLTO_CACHE:-0} == 1 ]]; then
+        export ALIOTH_LTO_CACHE="$output/thinlto" ALIOTH_LTO_JOBS="$jobs"
+        mkdir -p -- "$ALIOTH_LTO_CACHE"
+        kbuild_make+=("LD=$project/scripts/kernel/ld-thinlto")
+    fi
+    if [[ -z ${KBUILD_BUILD_TIMESTAMP:-} && ( ${CCACHE:-0} == 1 || ${THINLTO_CACHE:-0} == 1 ) ]]; then
+        epoch=${SOURCE_DATE_EPOCH:-$(git show -s --format=%ct "$kernel_commit")}
+        KBUILD_BUILD_TIMESTAMP=$(date -u -d "@$epoch")
+        export KBUILD_BUILD_TIMESTAMP
+    fi
+
     # merge_config.sh invokes make directly to build the host Kconfig tools.
     MAKEFLAGS=${MAKEFLAGS:--j$jobs} run env KCONFIG_WARN_UNKNOWN_SYMBOLS=1 KCONFIG_WERROR=1 \
         scripts/kconfig/merge_config.sh -n -s -O "$kbuild" "${kernel_fragments[@]}"
     check_boot_builtins "$KCONFIG_CONFIG"
 
-    kbuild_make=(make -C "$kernel_source" "O=$kbuild" "ARCH=$ARCH" "LLVM=$LLVM" "-j$jobs")
-    if [[ ${CCACHE:-0} == 1 ]]; then
-        kbuild_make+=("CC=ccache clang")
-    fi
     # Kbuild's list of current YAML prerequisites omits deleted bindings.
     schema=$kbuild/$bindings/processed-schema.json
     git rev-parse --verify "$tree:$bindings" > "$state_stage/schema-inputs"
