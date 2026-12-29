@@ -10,17 +10,27 @@ import sys
 from pathlib import Path
 
 
-def check_modules(output):
+def check_modules(output: Path, module_root: Path | None = None) -> None:
     kbuild = output / "kbuild"
     release = (kbuild / "include/config/kernel.release").read_text().strip()
-    root = output.absolute() / "modules"
+    root = (module_root or output / "modules").absolute()
     modules = root / "lib/modules" / release
-    expected = {
+    order = [
         Path("kernel") / Path(obj).with_suffix(".ko")
         for obj in (kbuild / "modules.order").read_text().splitlines()
-    }
+    ]
+    expected = set(order)
     if not expected:
         sys.exit(f"No modules in {kbuild}/modules.order")
+    if [Path(line) for line in (modules / "modules.order").read_text().splitlines()] != order:
+        sys.exit("Installed modules.order differs from Kbuild")
+    for name in ("modules.builtin", "modules.builtin.modinfo"):
+        if not filecmp.cmp(kbuild / name, modules / name, shallow=False):
+            sys.exit(f"Installed {name} differs from Kbuild")
+    for name in ("modules.dep.bin", "modules.alias.bin"):
+        if not (modules / name).stat().st_size:
+            sys.exit(f"Empty module index: {name}")
+
     installed = set()
     for path in (modules, *modules.rglob("*")):
         mode = path.lstat().st_mode
@@ -53,4 +63,6 @@ def check_modules(output):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="Kernel build directory containing kbuild/ and modules/")
-    check_modules(parser.parse_args().output)
+    parser.add_argument("--module-root", type=Path, help="Staging root passed to INSTALL_MOD_PATH")
+    args = parser.parse_args()
+    check_modules(args.output, args.module_root)

@@ -2,11 +2,7 @@
 set -euo pipefail
 umask 022
 
-cleanup() {
-    if [[ -n ${module_stage:-} ]]; then
-        rm -rf -- "$module_stage"
-    fi
-}
+export LC_ALL=C
 
 check_kernel_source() {
     local untracked
@@ -47,7 +43,7 @@ use_dtschema
 
 for tool in git flock gzip make clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy \
     llvm-objdump llvm-readelf llvm-strip bc bison flex pkg-config depmod \
-    cmp sha256sum python3 dt-mk-schema dt-validate; do
+    cmp modinfo sha256sum python3 dt-mk-schema dt-validate; do
     command -v "$tool" >/dev/null || die "Required build tool missing: $tool"
 done
 if [[ ${CCACHE:-0} == 1 ]]; then
@@ -73,7 +69,6 @@ build() {
 
     shopt -s nullglob
     patches=("$project"/kernel/patches/*.patch)
-    trap cleanup EXIT
 
     if [[ ! -e $kernel_source ]]; then
         run git -C "$upstream" worktree add --detach --no-checkout "$kernel_source" "$tag_ref"
@@ -119,27 +114,25 @@ build() {
     stat -c "Kernel bytes: raw=%s, ramdisk gap=$boot_window" "$image"
 
     read_kernel_release
-    module_stage=$(mktemp -d "$output/.modules.XXXXXX")
-    run "${kbuild_make[@]}" "INSTALL_MOD_PATH=$module_stage" modules_install
-    [[ -f $module_stage/lib/modules/$kernel_release/modules.dep &&
-        -s $module_stage/lib/modules/$kernel_release/modules.dep.bin ]] ||
-        die "Missing module dependencies for $kernel_release"
+    run "${kbuild_make[@]}" "INSTALL_MOD_PATH=$module_stage" INSTALL_MOD_STRIP= modules_install
     rm -- "$module_stage/lib/modules/$kernel_release/build"
     find "$module_stage" -type d -exec chmod 0755 {} +
     find "$module_stage" -type f -exec chmod 0644 {} +
-    publish_directory "$module_stage" "$output/modules"
+    run "$project/scripts/ci/check-modules" "$output" --module-root "$module_stage"
+    check_kernel_source
+    git diff --cached --quiet "$tree" || die "Staged changes during the build in $kernel_source"
 
     printf 'Kernel release %s\n' "$kernel_release"
     printf 'Kbuild output %s\n' "$kbuild"
     printf 'Board DTB %s\n' "$dtb"
-    printf 'Installed modules %s\n' "$output/modules/lib/modules/$kernel_release"
     printf 'Elapsed %d s\n' "$((SECONDS - started))"
 }
 
 build_and_record() (
     local state=$output/kernel-build.state
-    local inputs_hash
+    local inputs_hash current_hash kernel_release
     state_stage=$(mktemp -d "$output/.kernel-build.XXXXXX")
+    local module_stage=$state_stage/modules
     trap 'rm -rf -- "$state_stage"' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
@@ -150,9 +143,13 @@ build_and_record() (
 
     rm -f -- "$state"
     build 2>&1 | tee "$output/build.log"
-    [[ $(kernel_inputs_hash) == "$inputs_hash" ]] || die 'Kernel inputs changed during the build'
+    current_hash=$(kernel_inputs_hash)
+    [[ $current_hash == "$inputs_hash" ]] || die 'Kernel inputs changed during the build'
+    read_kernel_release
     printf '%s\n' "$inputs_hash" > "$state_stage/state"
+    publish_directory "$module_stage" "$output/modules"
     mv -T -- "$state_stage/state" "$state"
+    printf 'Installed modules %s\n' "$output/modules/lib/modules/$kernel_release"
 )
 
 build_and_record
